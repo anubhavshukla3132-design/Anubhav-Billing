@@ -6,6 +6,7 @@ import { SkeletonTable, SkeletonCard } from '../components/Skeleton.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import CommandPalette from '../components/CommandPalette.jsx';
 import ZReportModal from '../components/ZReportModal.jsx';
+import ReportPreviewModal from '../components/ReportPreviewModal.jsx';
 import ReturnItemsModal from '../components/ReturnItemsModal.jsx';
 import PurchaseModal from '../components/PurchaseModal.jsx';
 import KhataCollectModal from '../components/KhataCollectModal.jsx';
@@ -48,6 +49,7 @@ function Records() {
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [zReportOpen, setZReportOpen] = useState(false);
+  const [reportPreview, setReportPreview] = useState(null);
   const [returnBillTarget, setReturnBillTarget] = useState(null);
   const [collectBillTarget, setCollectBillTarget] = useState(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
@@ -817,22 +819,14 @@ function Records() {
                     </button>
                     <button
                       className="btn btn-sm btn-muted"
-                      onClick={() =>
-                        downloadAuthenticatedFile('/api/export/schedule-h1', 'Schedule_H1_Register.csv').catch(
-                          (e) => toast.error(e.message)
-                        )
-                      }
+                      onClick={() => setReportPreview({ type: 'schedule-h1', from: '', to: '' })}
                     >
                       🏥 Schedule H1 Register CSV
                     </button>
                     {isOwner && (
                       <button
                         className="btn btn-sm btn-muted"
-                        onClick={() =>
-                          downloadAuthenticatedFile('/api/export/gstr1', 'GSTR1_HSN_Summary.csv').catch(
-                            (e) => toast.error(e.message)
-                          )
-                        }
+                        onClick={() => setReportPreview({ type: 'gstr1', from: '', to: '' })}
                       >
                         📊 Export GSTR-1 (CA)
                       </button>
@@ -854,30 +848,14 @@ function Records() {
                     </button>
                     <button
                       className="btn btn-sm btn-muted"
-                      onClick={() => {
-                        const q = new URLSearchParams();
-                        if (billFromDate) q.set('from', billFromDate);
-                        if (billToDate) q.set('to', billToDate);
-                        downloadAuthenticatedFile(
-                          `/api/export/schedule-h1?${q.toString()}`,
-                          `Schedule_H1_${billFromDate || 'all'}.csv`
-                        ).catch((e) => toast.error(e.message));
-                      }}
+                      onClick={() => setReportPreview({ type: 'schedule-h1', from: billFromDate, to: billToDate })}
                     >
                       🏥 Schedule H1 CSV
                     </button>
                     {isOwner && (
                       <button
                         className="btn btn-sm btn-muted"
-                        onClick={() => {
-                          const q = new URLSearchParams();
-                          if (billFromDate) q.set('from', billFromDate);
-                          if (billToDate) q.set('to', billToDate);
-                          downloadAuthenticatedFile(
-                            `/api/export/gstr1?${q.toString()}`,
-                            `GSTR1_${billFromDate || 'all'}.csv`
-                          ).catch((e) => toast.error(e.message));
-                        }}
+                        onClick={() => setReportPreview({ type: 'gstr1', from: billFromDate, to: billToDate })}
                       >
                         📊 Export GSTR-1 CSV
                       </button>
@@ -2036,6 +2014,14 @@ function Records() {
       )}
 
       <ZReportModal open={zReportOpen} onClose={() => setZReportOpen(false)} toast={toast} />
+
+      <ReportPreviewModal
+        reportType={reportPreview?.type || null}
+        initialFrom={reportPreview?.from || ''}
+        initialTo={reportPreview?.to || ''}
+        onClose={() => setReportPreview(null)}
+        toast={toast}
+      />
 
       <ReturnItemsModal
         bill={returnBillTarget}
