@@ -1,3 +1,7 @@
+const ITEMS_PER_PAGE = 20;
+const MAX_PAGES_PER_BILL = 3;
+const MAX_BILL_ITEMS = ITEMS_PER_PAGE * MAX_PAGES_PER_BILL; // 60 medicines max per bill
+
 function escapeRegex(value) {
   return String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -110,6 +114,9 @@ function getISTBoundaries(referenceDate = new Date()) {
 }
 
 module.exports = {
+  ITEMS_PER_PAGE,
+  MAX_PAGES_PER_BILL,
+  MAX_BILL_ITEMS,
   escapeRegex,
   toAmount,
   round2,

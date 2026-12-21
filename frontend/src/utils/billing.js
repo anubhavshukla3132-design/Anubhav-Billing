@@ -1,5 +1,9 @@
 import { API_BASE } from '../config.js';
 
+export const ITEMS_PER_PAGE = 20;
+export const MAX_PAGES_PER_BILL = 3;
+export const MAX_BILL_ITEMS = ITEMS_PER_PAGE * MAX_PAGES_PER_BILL; // 60 medicines max per bill
+
 export function unitsPerPack(packing) {
   const text = String(packing || '').trim();
   if (!text) return 1;
@@ -50,6 +54,23 @@ export function getExpiryLabel(exp) {
   return '';
 }
 
+export function triggerBlobDownload(blob, filename) {
+  if (!blob) return false;
+  // Force octet-stream on the temporary download link so browsers & PWAs save the file instead of opening it inline.
+  const downloadBlob = new Blob([blob], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(downloadBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+  return true;
+}
+
 export async function downloadAuthenticatedFile(path, filename) {
   const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
   if (res.status === 401) {
@@ -62,19 +83,16 @@ export async function downloadAuthenticatedFile(path, filename) {
     throw new Error(body.error || 'Download failed');
   }
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  triggerBlobDownload(blob, filename);
 }
 
 export function normalizeIndianPhone(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  // Strip trunk/IDD leading zeros (e.g. 09076823328 -> 9076823328, 00919076823328 -> 919076823328)
+  digits = digits.replace(/^0+/, '');
   if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
   if (digits.length > 10) return digits;
   return '';
 }
@@ -118,6 +136,7 @@ export function openWhatsAppBill({
     ? `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`
     : `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
   window.open(url, '_blank', 'noopener,noreferrer');
+  return { phone, url };
 }
 
 export function openWhatsAppReminder({ storeName = 'KRISHNA MEDICAL STORE', billNo, patientName, patientMobile, dueAmount, upiId }) {

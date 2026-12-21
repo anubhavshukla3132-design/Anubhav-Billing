@@ -4,7 +4,17 @@ import { useToast } from '../components/Toast.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
 import CommandPalette from '../components/CommandPalette.jsx';
 import { API_BASE } from '../config.js';
-import { computeAmount, getExpiryClass, openWhatsAppBill, sharePdfFile } from '../utils/billing.js';
+import {
+  ITEMS_PER_PAGE,
+  MAX_PAGES_PER_BILL,
+  MAX_BILL_ITEMS,
+  computeAmount,
+  getExpiryClass,
+  normalizeIndianPhone,
+  openWhatsAppBill,
+  sharePdfFile,
+  triggerBlobDownload
+} from '../utils/billing.js';
 
 const getTodayIST = () => {
   const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
@@ -104,8 +114,15 @@ function Dashboard() {
   const [lastBillSnapshot, setLastBillSnapshot] = useState(null);
 
   const medSearchTimers = useRef({});
+  const medSearchControllers = useRef({});
+  const medSearchCache = useRef(new Map());
   const patSearchTimer = useRef(null);
   const barcodeInputRef = useRef(null);
+  const pdfUrlRef = useRef(null);
+
+  useEffect(() => {
+    pdfUrlRef.current = pdfUrl;
+  }, [pdfUrl]);
 
   useEffect(() => {
     sessionStorage.setItem('invoice_form', JSON.stringify(form));
@@ -117,9 +134,9 @@ function Dashboard() {
 
   useEffect(() => {
     return () => {
-      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
     };
-  }, [pdfUrl]);
+  }, []);
 
   const clearPdfPreview = () => {
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
@@ -324,21 +341,44 @@ function Dashboard() {
   const handleMedicineSearch = (idx, query) => {
     updateItem(idx, 'productName', query);
     if (medSearchTimers.current[idx]) clearTimeout(medSearchTimers.current[idx]);
+    if (medSearchControllers.current[idx]) {
+      medSearchControllers.current[idx].abort();
+      delete medSearchControllers.current[idx];
+    }
 
-    if (query.trim().length > 1) {
+    const trimmed = query.trim();
+    const cacheKey = trimmed.toLowerCase();
+
+    if (trimmed.length > 1) {
+      const cached = medSearchCache.current.get(cacheKey);
+      if (cached && Date.now() - cached.ts < 30000) {
+        setSuggestions((prev) => ({ ...prev, [idx]: cached.data }));
+        setActiveSuggestionIdx((prev) => ({ ...prev, [idx]: 0 }));
+        return;
+      }
+
       medSearchTimers.current[idx] = setTimeout(async () => {
+        const controller = new AbortController();
+        medSearchControllers.current[idx] = controller;
         try {
           const res = await fetch(
-            `${API_BASE}/api/medicines/search?q=${encodeURIComponent(query.trim())}`,
-            { credentials: 'include' }
+            `${API_BASE}/api/medicines/search?q=${encodeURIComponent(trimmed)}`,
+            { credentials: 'include', signal: controller.signal }
           );
           if (res.ok) {
             const data = await res.json();
+            if (medSearchCache.current.size >= 50) {
+              const oldestKey = medSearchCache.current.keys().next().value;
+              medSearchCache.current.delete(oldestKey);
+            }
+            medSearchCache.current.set(cacheKey, { data, ts: Date.now() });
             setSuggestions((prev) => ({ ...prev, [idx]: data }));
             setActiveSuggestionIdx((prev) => ({ ...prev, [idx]: 0 }));
           }
         } catch (e) {
-          console.error('Search failed', e);
+          if (e.name !== 'AbortError') {
+            console.error('Search failed', e);
+          }
         }
       }, 160);
     } else {
@@ -406,6 +446,10 @@ function Dashboard() {
         if (emptyIdx !== -1) {
           selectMedicine(emptyIdx, med, '1');
         } else {
+          if (items.length >= MAX_BILL_ITEMS) {
+            toast.warning(`Maximum ${MAX_BILL_ITEMS} medicines allowed per bill (${MAX_PAGES_PER_BILL} A4 pages). Please create a new bill.`);
+            return;
+          }
           setItems((prev) => [
             ...prev,
             {
@@ -437,7 +481,15 @@ function Dashboard() {
     }
   };
 
-  const addRow = () => setItems((prev) => [...prev, blankItem()]);
+  const addRow = () => {
+    setItems((prev) => {
+      if (prev.length >= MAX_BILL_ITEMS) {
+        toast.warning(`Maximum ${MAX_BILL_ITEMS} medicines allowed per bill (${MAX_PAGES_PER_BILL} A4 pages × ${ITEMS_PER_PAGE}/page).`);
+        return prev;
+      }
+      return [...prev, blankItem()];
+    });
+  };
 
   const removeRow = (idx) => {
     setItems((prev) => {
@@ -454,6 +506,13 @@ function Dashboard() {
 
     if (activeItems.length === 0) {
       toast.warning('Please add at least one medicine before generating the bill.');
+      return false;
+    }
+
+    if (activeItems.length > MAX_BILL_ITEMS) {
+      toast.error(
+        `Maximum ${MAX_BILL_ITEMS} medicines allowed per bill (${MAX_PAGES_PER_BILL} A4 pages × ${ITEMS_PER_PAGE}/page).`
+      );
       return false;
     }
 
@@ -530,6 +589,7 @@ function Dashboard() {
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
       setPdfUrl(url);
+      medSearchCache.current.clear();
       setLastBillSnapshot(snapshotForShare);
 
       setForm(getDefaultForm(storeSettings));
@@ -934,7 +994,36 @@ function Dashboard() {
             <div className="line-items-head">
               <div>
                 <p className="eyebrow">Medicines</p>
-                <h2>Dispensed Medicines</h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0 }}>Dispensed Medicines</h2>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      padding: '3px 9px',
+                      borderRadius: '999px',
+                      background:
+                        activeItems.length >= MAX_BILL_ITEMS
+                          ? 'rgba(220,38,38,0.16)'
+                          : activeItems.length >= MAX_BILL_ITEMS - 10
+                            ? 'rgba(217,119,6,0.16)'
+                            : 'rgba(99,102,241,0.14)',
+                      color:
+                        activeItems.length >= MAX_BILL_ITEMS
+                          ? '#ef4444'
+                          : activeItems.length >= MAX_BILL_ITEMS - 10
+                            ? '#f59e0b'
+                            : 'var(--muted)'
+                    }}
+                  >
+                    {activeItems.length} / {MAX_BILL_ITEMS} Items •{' '}
+                    {printFormat === 'thermal'
+                      ? '80mm Auto-Length'
+                      : `${Math.max(1, Math.ceil(activeItems.length / ITEMS_PER_PAGE))} A4 Page${
+                          Math.ceil(activeItems.length / ITEMS_PER_PAGE) > 1 ? 's' : ''
+                        } (${ITEMS_PER_PAGE}/page)`}
+                  </span>
+                </div>
               </div>
               <div className="actions">
                 {pdfUrl ? (
@@ -948,7 +1037,12 @@ function Dashboard() {
                   </>
                 ) : (
                   <>
-                    <button className="btn" onClick={addRow}>
+                    <button
+                      className="btn"
+                      onClick={addRow}
+                      disabled={items.length >= MAX_BILL_ITEMS}
+                      title={items.length >= MAX_BILL_ITEMS ? `Max ${MAX_BILL_ITEMS} rows reached` : 'Add medicine row (F4)'}
+                    >
                       + Add Row
                     </button>
                     <button className="btn btn-muted" onClick={() => handleReset(false)}>
@@ -1177,66 +1271,137 @@ function Dashboard() {
         {/* Live Mini Bill Preview Side Panel */}
         {showLivePreview && (
           <aside className="card live-preview-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <span className="eyebrow">Live Invoice Preview</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
+              <span className="eyebrow">
+                {printFormat === 'thermal' ? '🧾 80mm Thermal Preview' : '📄 Live Invoice Preview'}
+              </span>
               <button className="btn btn-sm btn-muted" onClick={() => setShowLivePreview(false)}>
                 ✕
               </button>
             </div>
-            <div className="live-bill-paper" style={{ borderTop: `4px solid ${form.invoiceThemeColor || '#60dde5'}` }}>
-              <div className="live-bill-header">
-                <strong>{form.storeName}</strong>
-                <div>{form.storeAddress}</div>
-                <div>GSTIN: {form.gstin}</div>
-              </div>
-              <div className="live-bill-meta">
-                <div><strong>Bill:</strong> {form.billNo || 'NEW'}</div>
-                <div><strong>Date:</strong> {form.billDate}</div>
-                <div><strong>Patient:</strong> {form.patientName || 'Walk-in'}</div>
-                <div><strong>Mode:</strong> {form.paymentMode} ({form.paymentStatus})</div>
-              </div>
-              <table className="live-bill-table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Qty</th>
-                    <th style={{ textAlign: 'right' }}>Amt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activeItems.length === 0 ? (
+            {printFormat === 'thermal' ? (
+              <div className="live-bill-paper thermal">
+                <div className="live-bill-header">
+                  <strong>{form.storeName}</strong>
+                  {form.storeAddress && <div>{form.storeAddress}</div>}
+                  {form.storePhone && <div>Ph: {form.storePhone}</div>}
+                  {form.gstin && <div>GSTIN: {form.gstin}</div>}
+                  {form.drugLicense1 && <div>DL: {form.drugLicense1}</div>}
+                </div>
+                <div className="live-bill-meta">
+                  <div>Bill: {form.billNo || 'NEW'} &nbsp; Date: {form.billDate}</div>
+                  <div>
+                    Patient: {form.patientName || 'Walk-in'}
+                    {form.patientMobile ? ` (${form.patientMobile})` : ''}
+                  </div>
+                  {form.doctorName && <div>Dr: {form.doctorName}</div>}
+                  <div>Pay: {form.paymentMode} ({form.paymentStatus})</div>
+                </div>
+                <table className="live-bill-table">
+                  <thead>
                     <tr>
-                      <td colSpan="3" style={{ textAlign: 'center', padding: '14px', color: '#64748b' }}>
-                        Add medicines to preview...
-                      </td>
+                      <th>Item</th>
+                      <th style={{ textAlign: 'center' }}>Qty</th>
+                      <th style={{ textAlign: 'right' }}>MRP</th>
+                      <th style={{ textAlign: 'right' }}>Amt</th>
                     </tr>
-                  ) : (
-                    activeItems.map((it, i) => (
-                      <tr key={i}>
-                        <td>
-                          {it.productName}
-                          <div style={{ fontSize: '10px', color: '#64748b' }}>
-                            {it.batchNo} {it.exp ? `• ${it.exp}` : ''}
-                          </div>
+                  </thead>
+                  <tbody>
+                    {activeItems.length === 0 ? (
+                      <tr>
+                        <td colSpan="4" style={{ textAlign: 'center', padding: '14px', color: '#64748b' }}>
+                          Add medicines to preview...
                         </td>
-                        <td>{it.quantity || 1}</td>
-                        <td style={{ textAlign: 'right' }}>₹{Number(computeAmount(it) || it.amount || 0).toFixed(2)}</td>
                       </tr>
-                    ))
+                    ) : (
+                      activeItems.map((it, i) => (
+                        <tr key={i}>
+                          <td>
+                            <strong>{it.productName}</strong>
+                            {(it.batchNo || it.exp) && (
+                              <div style={{ fontSize: '9.5px', color: '#475569' }}>
+                                {it.batchNo || ''} {it.exp ? `Exp:${it.exp}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ textAlign: 'center' }}>{it.quantity || 1}</td>
+                          <td style={{ textAlign: 'right' }}>{Number(it.mrp || 0).toFixed(2)}</td>
+                          <td style={{ textAlign: 'right' }}>{Number(computeAmount(it) || it.amount || 0).toFixed(2)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+                <div className="live-bill-totals">
+                  <div><span>Sub Total</span><span>Rs.{summary.grossTotal.toFixed(2)}</span></div>
+                  {summary.discountTotal > 0 && (
+                    <div><span>Discount</span><span>-Rs.{summary.discountTotal.toFixed(2)}</span></div>
                   )}
-                </tbody>
-              </table>
-              <div className="live-bill-totals">
-                <div><span>Sub Total</span><span>₹{summary.grossTotal.toFixed(2)}</span></div>
-                {summary.discountTotal > 0 && (
-                  <div><span>Discount</span><span>-₹{summary.discountTotal.toFixed(2)}</span></div>
-                )}
-                {summary.gstTotal > 0 && (
-                  <div><span>Incl. GST</span><span>₹{summary.gstTotal.toFixed(2)}</span></div>
-                )}
-                <div className="grand"><span>GRAND TOTAL</span><span>₹{summary.netTotal.toFixed(2)}</span></div>
+                  {summary.gstTotal > 0 && (
+                    <div><span>Incl. GST</span><span>Rs.{summary.gstTotal.toFixed(2)}</span></div>
+                  )}
+                  <div className="grand"><span>GRAND TOTAL</span><span>Rs.{summary.netTotal.toFixed(2)}</span></div>
+                </div>
+                <div className="live-thermal-footer">
+                  Thank you! Get well soon.
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="live-bill-paper" style={{ borderTop: `4px solid ${form.invoiceThemeColor || '#60dde5'}` }}>
+                <div className="live-bill-header">
+                  <strong>{form.storeName}</strong>
+                  <div>{form.storeAddress}</div>
+                  <div>GSTIN: {form.gstin}</div>
+                </div>
+                <div className="live-bill-meta">
+                  <div><strong>Bill:</strong> {form.billNo || 'NEW'}</div>
+                  <div><strong>Date:</strong> {form.billDate}</div>
+                  <div><strong>Patient:</strong> {form.patientName || 'Walk-in'}</div>
+                  <div><strong>Mode:</strong> {form.paymentMode} ({form.paymentStatus})</div>
+                </div>
+                <table className="live-bill-table">
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Qty</th>
+                      <th style={{ textAlign: 'right' }}>Amt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeItems.length === 0 ? (
+                      <tr>
+                        <td colSpan="3" style={{ textAlign: 'center', padding: '14px', color: '#64748b' }}>
+                          Add medicines to preview...
+                        </td>
+                      </tr>
+                    ) : (
+                      activeItems.map((it, i) => (
+                        <tr key={i}>
+                          <td>
+                            {it.productName}
+                            <div style={{ fontSize: '10px', color: '#64748b' }}>
+                              {it.batchNo} {it.exp ? `• ${it.exp}` : ''}
+                            </div>
+                          </td>
+                          <td>{it.quantity || 1}</td>
+                          <td style={{ textAlign: 'right' }}>₹{Number(computeAmount(it) || it.amount || 0).toFixed(2)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+                <div className="live-bill-totals">
+                  <div><span>Sub Total</span><span>₹{summary.grossTotal.toFixed(2)}</span></div>
+                  {summary.discountTotal > 0 && (
+                    <div><span>Discount</span><span>-₹{summary.discountTotal.toFixed(2)}</span></div>
+                  )}
+                  {summary.gstTotal > 0 && (
+                    <div><span>Incl. GST</span><span>₹{summary.gstTotal.toFixed(2)}</span></div>
+                  )}
+                  <div className="grand"><span>GRAND TOTAL</span><span>₹{summary.netTotal.toFixed(2)}</span></div>
+                </div>
+              </div>
+            )}
           </aside>
         )}
       </main>
@@ -1291,22 +1456,57 @@ function Dashboard() {
               Invoice <strong>{lastBillSnapshot?.billNo}</strong> is ready to download, print, or share.
             </p>
             <div className="pdf-popup-actions">
-              <a
-                href={pdfUrl}
-                download={`Medical-Bill-${lastBillSnapshot?.billNo || 'invoice'}.pdf`}
+              <button
+                type="button"
                 className="pdf-btn-download"
+                onClick={() => {
+                  const filename = `Medical-Bill-${lastBillSnapshot?.billNo || 'invoice'}.pdf`;
+                  if (pdfBlob) {
+                    triggerBlobDownload(pdfBlob, filename);
+                    toast.success(`Downloading ${filename}`);
+                  } else if (pdfUrl) {
+                    const a = document.createElement('a');
+                    a.href = pdfUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                  } else {
+                    toast.error('PDF not ready yet. Please generate again.');
+                  }
+                }}
               >
                 ↓ Download PDF
-              </a>
+              </button>
 
-              {lastBillSnapshot && (
-                <button
-                  className="whatsapp-btn"
-                  onClick={() => openWhatsAppBill(lastBillSnapshot)}
-                >
-                  📲 Send on WhatsApp
-                </button>
-              )}
+              {lastBillSnapshot && (() => {
+                const waPhone = normalizeIndianPhone(lastBillSnapshot.patientMobile);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="whatsapp-btn"
+                      onClick={() => {
+                        const filename = `Medical-Bill-${lastBillSnapshot.billNo || 'invoice'}.pdf`;
+                        if (pdfBlob) triggerBlobDownload(pdfBlob, filename);
+                        const { phone } = openWhatsAppBill(lastBillSnapshot);
+                        if (phone) {
+                          toast.success(`WhatsApp opened for +${phone} & PDF downloaded. Attach PDF in chat to send!`);
+                        } else {
+                          toast.warning('Valid mobile number not found. PDF downloaded — select contact in WhatsApp.');
+                        }
+                      }}
+                    >
+                      📲 Send on WhatsApp{waPhone ? ` (+${waPhone})` : ''}
+                    </button>
+                    <div style={{ fontSize: '11.5px', color: '#94a3b8', textAlign: 'center', marginTop: '-6px' }}>
+                      {waPhone
+                        ? 'Chat direct open hogi + PDF auto-download hoga (chat mein attach karke bhej dein).'
+                        : 'Valid 10-digit mobile number nahi mila — WhatsApp par contact choose karein.'}
+                    </div>
+                  </>
+                );
+              })()}
 
               {pdfBlob && typeof navigator !== 'undefined' && navigator.share && (
                 <button

@@ -6,7 +6,17 @@ const Medicine = require('../models/Medicine');
 const Counter = require('../models/Counter');
 const { getOrCreateSettings } = require('./settings.controller');
 const { generateMedicalBillPdf, generateThermalBillPdf } = require('../utils/pdfGenerator');
-const { computeBillTotals, lineValues, escapeRegex, getExpiryStatus, unitsPerPack, round2 } = require('../utils/billingMath');
+const {
+  MAX_BILL_ITEMS,
+  ITEMS_PER_PAGE,
+  MAX_PAGES_PER_BILL,
+  computeBillTotals,
+  lineValues,
+  escapeRegex,
+  getExpiryStatus,
+  unitsPerPack,
+  round2
+} = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
 
 async function generateUpiQr(upiId, storeName, amount) {
@@ -56,6 +66,12 @@ async function generatePDF(req, res) {
 
     if (validItems.length === 0) {
       return res.status(400).json({ error: 'At least one medicine item is required to generate a bill.' });
+    }
+
+    if (validItems.length > MAX_BILL_ITEMS) {
+      return res.status(400).json({
+        error: `Maximum ${MAX_BILL_ITEMS} medicines allowed per bill (${MAX_PAGES_PER_BILL} A4 pages × ${ITEMS_PER_PAGE}/page). Please split into a new bill.`
+      });
     }
 
     // Enforce staff discount ceiling if configured

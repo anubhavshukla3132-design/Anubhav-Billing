@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
-const { toAmount, lineValues } = require('./billingMath');
+const { toAmount, lineValues, ITEMS_PER_PAGE } = require('./billingMath');
 
 let cachedLogoBuffer = null;
 
@@ -138,8 +138,20 @@ function collectPdfBuffer(doc, drawFn) {
   });
 }
 
+function isLightHex(hex) {
+  const clean = String(hex || '').replace('#', '');
+  if (clean.length !== 6) return true;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 165;
+}
+
 /**
- * Generates an A4 medical bill PDF buffer using PDFKit (zero browser overhead).
+ * Generates a compact, auto-paginating, VIP-styled A4 medical bill PDF buffer using PDFKit.
+ * - No empty placeholder rows: hugs actual billed medicines tightly for small bills.
+ * - Automatically paginates onto multiple A4 pages when items exceed 1 page (up to ITEMS_PER_PAGE/page)
+ *   with B/F & C/F running totals, repeated header/meta, and Page X of Y badges.
  */
 async function generateMedicalBillPdf(data) {
   const doc = new PDFDocument({
@@ -149,11 +161,10 @@ async function generateMedicalBillPdf(data) {
   });
 
   return collectPdfBuffer(doc, () => {
-    const rowsPerPage = 20;
     const items = normalizeItems(data.items);
-    const pagedItems = items.length ? chunk(items, rowsPerPage) : [[]];
     const billDate = resolveBillDate(data.billDate);
     const footerNote = String(data.footerNote || '').trim();
+    const prescription = String(data.prescription || '').trim();
     const signatoryName = String(data.signatoryName || 'Anubhav Shukla').trim();
     const paymentMode = String(data.paymentMode || 'Cash').trim();
     const paymentStatus = String(data.paymentStatus || 'Paid').trim();
@@ -166,272 +177,489 @@ async function generateMedicalBillPdf(data) {
     const themeColor = /^#[0-9a-fA-F]{6}$/.test(String(data.invoiceThemeColor || ''))
       ? data.invoiceThemeColor
       : '#60dde5';
+    const onThemeText = isLightHex(themeColor) ? '#0f172a' : '#ffffff';
     const jurisdictionCity = String(data.jurisdictionCity || 'Lucknow').trim();
     const termsLine1 = String(data.termsLine1 || 'Goods once sold will not be taken back.').trim();
     const termsLine2 = String(data.termsLine2 || 'We believe in quality and best service.').trim();
 
-    let runningNetTotal = 0;
+    const pageLeft = 28;
+    const pageWidth = doc.page.width - 56; // 539.28 pt
+    const boxTop = 26;
+    const maxPageBottom = doc.page.height - (footerNote ? 42 : 26);
+
+    const statusStyle =
+      paymentStatus === 'Paid'
+        ? { label: 'PAID', fg: '#166534', bg: '#dcfce7', border: '#86efac', stamp: '#16a34a' }
+        : paymentStatus === 'Partial'
+          ? { label: 'PARTIAL DUE', fg: '#92400e', bg: '#fef3c7', border: '#fcd34d', stamp: '#d97706' }
+          : { label: 'CREDIT DUE', fg: '#991b1b', bg: '#fee2e2', border: '#fca5a5', stamp: '#dc2626' };
+
+    // Precompute totals across all items (for TAX INVOICE label & item qty summary)
+    let totalGstAll = 0;
+    let totalQtyAll = 0;
+    for (const it of items) {
+      const { gstAmount } = lineValues(it);
+      totalGstAll += gstAmount;
+      totalQtyAll += toAmount(it.quantity) || 0;
+    }
+    const invoiceDocTitle = totalGstAll > 0 ? 'TAX INVOICE' : 'CASH MEMO';
+
+    // Column definitions (exact sum = pageWidth)
+    const cols = [
+      { label: 'Sr.', w: 26, align: 'center' },
+      { label: 'Product Name', w: 166, align: 'left' },
+      { label: 'Pack', w: 48, align: 'center' },
+      { label: 'Batch', w: 58, align: 'center' },
+      { label: 'Exp', w: 42, align: 'center' },
+      { label: 'Qty', w: 34, align: 'center' },
+      { label: 'M.R.P.', w: 50, align: 'right' },
+      { label: 'Disc%', w: 40, align: 'right' },
+      { label: 'Amount', w: pageWidth - 464, align: 'right' }
+    ];
+    const nameColW = cols[1].w;
+
+    // Height constants
+    const accentH = 5;
+    const headerH = 76;
+    const patientH = 44;
+    const rxTextH = prescription
+      ? Math.min(28, doc.font('Helvetica').fontSize(7.5).heightOfString(`Rx / Note: ${prescription}`, { width: pageWidth - 24 }))
+      : 0;
+    const rxBandH = prescription ? Math.max(20, rxTextH + 8) : 0;
+    const bfBandH = 20;
+    const tableHeaderH = 22;
+    const finalFooterH = 122;
+    const contFooterH = 40;
+
+    // Measure every item's dynamic row height so wrapped names never clip
+    const measuredItems = items.map((item, globalIdx) => {
+      doc.font('Helvetica-Bold').fontSize(8);
+      const nameH = doc.heightOfString(String(item.productName || ''), { width: nameColW - 8 });
+      const hasHsn = Boolean(item.hsn && String(item.hsn).trim());
+      const rowH = Math.ceil(hasHsn ? Math.max(27, nameH + 17) : Math.max(23, nameH + 10));
+      return { item, rowNo: globalIdx + 1, rowH };
+    });
+
+    // Height-aware + ITEMS_PER_PAGE pagination (keeps full footer space safe on every page)
+    const pages = [];
+    if (measuredItems.length === 0) {
+      pages.push([]);
+    } else {
+      let current = [];
+      let usedH = 0;
+
+      for (const entry of measuredItems) {
+        const bfH = pages.length > 0 ? bfBandH : 0;
+        const maxBodyH = maxPageBottom - boxTop - (accentH + headerH + patientH + rxBandH + bfH + tableHeaderH + finalFooterH);
+
+        if (current.length > 0 && (current.length >= ITEMS_PER_PAGE || usedH + entry.rowH > maxBodyH)) {
+          pages.push(current);
+          current = [];
+          usedH = 0;
+        }
+        current.push(entry);
+        usedH += entry.rowH;
+      }
+      if (current.length > 0) pages.push(current);
+    }
+
+    const totalPages = pages.length;
     let runningGrossTotal = 0;
+    let runningNetTotal = 0;
     let runningGstTotal = 0;
 
-    const stampLabel = paymentStatus === 'Paid' ? 'PAID' : paymentStatus === 'Partial' ? 'PARTIAL DUE' : 'CREDIT DUE';
-    const stampColor = paymentStatus === 'Paid' ? '#16a34a' : '#dc2626';
-
-    const pageLeft = 28;
-    const pageWidth = doc.page.width - 56; // ~539.28 pt
-    const boxTop = 28;
-    const boxHeight = doc.page.height - (footerNote ? 74 : 56);
-
-    pagedItems.forEach((pageItems, pageIndex) => {
+    pages.forEach((pageEntries, pageIndex) => {
       if (pageIndex > 0) doc.addPage();
-      const isLastPage = pageIndex === pagedItems.length - 1;
+      const isLastPage = pageIndex === totalPages - 1;
+      const bfH = pageIndex > 0 ? bfBandH : 0;
+      const footerH = isLastPage ? finalFooterH : contFooterH;
+      const rowsTotalH = pageEntries.length
+        ? pageEntries.reduce((sum, e) => sum + e.rowH, 0)
+        : 34;
 
-      // Outer border
-      doc.lineWidth(1).strokeColor('#1e293b').rect(pageLeft, boxTop, pageWidth, boxHeight).stroke();
+      const boxHeight = accentH + headerH + patientH + rxBandH + bfH + tableHeaderH + rowsTotalH + footerH;
+      const boxBottom = boxTop + boxHeight;
+
+      // Subtle header background wash (clipped inside rounded outer border)
+      doc.save();
+      doc.roundedRect(pageLeft, boxTop, pageWidth, boxHeight, 6).clip();
+
+      // Store header soft background
+      doc.fillColor('#f8fafc').rect(pageLeft, boxTop + accentH, pageWidth, headerH).fill();
 
       // Top theme accent bar
-      doc.fillColor(themeColor).rect(pageLeft, boxTop, pageWidth, 4).fill();
+      doc.fillColor(themeColor).rect(pageLeft, boxTop, pageWidth, accentH).fill();
 
-      // Top Header
-      const headerTop = boxTop + 12;
-      let textLeft = pageLeft + 10;
+      // Patient & Bill meta tinted band
+      const patientBandTop = boxTop + accentH + headerH;
+      doc.fillColor('#f1f5f9').rect(pageLeft, patientBandTop, pageWidth, patientH).fill();
+
+      // Optional Rx strip background
+      const rxTop = patientBandTop + patientH;
+      if (rxBandH > 0) {
+        doc.fillColor('#fffbeb').rect(pageLeft, rxTop, pageWidth, rxBandH).fill();
+      }
+
+      // Optional B/F strip background
+      const bfTop = rxTop + rxBandH;
+      if (bfH > 0) {
+        doc.fillColor('#eef2ff').rect(pageLeft, bfTop, pageWidth, bfH).fill();
+      }
+
+      // Table Header background
+      const tableTop = bfTop + bfH;
+      doc.fillColor(themeColor).rect(pageLeft, tableTop, pageWidth, tableHeaderH).fill();
+
+      // Footer subtle background on continuation pages
+      const tableBodyBottom = tableTop + tableHeaderH + rowsTotalH;
+      if (!isLastPage) {
+        doc.fillColor('#f8fafc').rect(pageLeft, tableBodyBottom, pageWidth, footerH).fill();
+      }
+
+      doc.restore();
+
+      // Outer rounded crisp border
+      doc.lineWidth(1).strokeColor('#cbd5e1').roundedRect(pageLeft, boxTop, pageWidth, boxHeight, 6).stroke();
+
+      // --- STORE HEADER CONTENT ---
+      const headerTop = boxTop + accentH + 10;
+      let textLeft = pageLeft + 12;
       if (logoBuf && logoBuf.length > 0) {
         try {
-          doc.image(logoBuf, pageLeft + 10, headerTop, { fit: [44, 44] });
-          textLeft = pageLeft + 62;
+          doc.fillColor('#ffffff').lineWidth(0.6).strokeColor('#cbd5e1')
+            .roundedRect(pageLeft + 12, headerTop, 48, 48, 5).fillAndStroke();
+          doc.image(logoBuf, pageLeft + 15, headerTop + 3, { fit: [42, 42], align: 'center', valign: 'center' });
+          textLeft = pageLeft + 68;
         } catch (_e) {
           // ignore invalid logo buffer
         }
       }
 
-      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(13)
-        .text(String(data.storeName || 'KRISHNA MEDICAL STORE'), textLeft, headerTop, { width: 270 });
-      doc.fillColor('#334155').font('Helvetica').fontSize(8)
-        .text(String(data.storeTagline || 'Shop No. CP-1, LGF-22, Jeevan Plaza'), textLeft, headerTop + 16, { width: 270 })
-        .text(String(data.storeAddress || 'Vipul Khand-2, Gomti Nagar, Lucknow - 226010'), textLeft, headerTop + 26, { width: 270 })
-        .text(String(data.storePhone || 'Phone: +91 9559953132'), textLeft, headerTop + 36, { width: 270 })
-        .text(String(data.storeEmail || 'Email: krishnamedicalstoregtl@gmail.com'), textLeft, headerTop + 46, { width: 270 });
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(13.5)
+        .text(String(data.storeName || 'KRISHNA MEDICAL STORE'), textLeft, headerTop, { width: 270, height: 17, ellipsis: true });
+      doc.fillColor('#475569').font('Helvetica').fontSize(7.6)
+        .text(String(data.storeTagline || 'Shop No. CP-1, LGF-22, Jeevan Plaza'), textLeft, headerTop + 17, { width: 270, height: 10, ellipsis: true })
+        .text(String(data.storeAddress || 'Vipul Khand-2, Gomti Nagar, Lucknow - 226010'), textLeft, headerTop + 27, { width: 270, height: 10, ellipsis: true })
+        .text(String(data.storePhone || 'Phone: +91 9559953132'), textLeft, headerTop + 37, { width: 270, height: 10, ellipsis: true })
+        .text(String(data.storeEmail || 'Email: krishnamedicalstoregtl@gmail.com'), textLeft, headerTop + 47, { width: 270, height: 10, ellipsis: true });
 
-      // Right Store Meta
-      const metaRightX = pageLeft + pageWidth - 195;
+      // Right Store Tax Badge & Meta
+      const metaRightX = pageLeft + pageWidth - 190;
+      doc.fillColor(themeColor).roundedRect(metaRightX, headerTop - 1, 90, 15, 3).fill();
+      doc.fillColor(onThemeText).font('Helvetica-Bold').fontSize(7.5)
+        .text(invoiceDocTitle, metaRightX, headerTop + 3, { width: 90, align: 'center' });
+
+      if (totalPages > 1) {
+        doc.fillColor('#e2e8f0').roundedRect(metaRightX + 95, headerTop - 1, 83, 15, 3).fill();
+        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.2)
+          .text(`PAGE ${pageIndex + 1} OF ${totalPages}`, metaRightX + 95, headerTop + 3, { width: 83, align: 'center' });
+      }
+
       const metaRows = [
         ['GSTIN', data.gstin || '09FICPP4622N1ZR'],
-        ['DL NO.', data.drugLicense1 || 'UP32200005490'],
-        ['DL NO.', data.drugLicense2 || 'UP32210005485'],
-        ['PAYMENT', `${paymentMode} (${paymentStatus})`]
+        ['DL NO. 1', data.drugLicense1 || 'UP32200005490'],
+        ['DL NO. 2', data.drugLicense2 || 'UP32210005485']
       ];
       metaRows.forEach(([label, val], idx) => {
-        const y = headerTop + idx * 13;
-        doc.fillColor('#475569').font('Helvetica-Bold').fontSize(8).text(label, metaRightX, y, { width: 48 });
-        doc.fillColor('#0f172a').font('Helvetica').fontSize(8).text(`: ${String(val)}`, metaRightX + 48, y, { width: 140 });
+        const y = headerTop + 20 + idx * 12;
+        doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.5).text(label, metaRightX, y, { width: 44 });
+        doc.fillColor('#0f172a').font('Helvetica').fontSize(7.5).text(`: ${String(val)}`, metaRightX + 44, y, { width: 136, height: 10, ellipsis: true });
       });
 
       // Divider below store header
-      const patientTop = headerTop + 62;
-      doc.lineWidth(0.75).strokeColor('#334155')
-        .moveTo(pageLeft, patientTop).lineTo(pageLeft + pageWidth, patientTop).stroke();
+      doc.lineWidth(0.75).strokeColor('#cbd5e1')
+        .moveTo(pageLeft, patientBandTop).lineTo(pageLeft + pageWidth, patientBandTop).stroke();
 
-      // Patient & Bill Meta Row
-      const pY = patientTop + 7;
-      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8.5)
-        .text('Patient Name :', pageLeft + 10, pY)
-        .font('Helvetica').text(String(data.patientName || 'Walk-in'), pageLeft + 76, pY, { width: 120 });
-      doc.font('Helvetica-Bold').text('Dr. Name :', pageLeft + 10, pY + 14)
-        .font('Helvetica').text(String(data.doctorName || '-'), pageLeft + 62, pY + 14, { width: 134 });
+      // --- PATIENT & BILL META BAND ---
+      const pY = patientBandTop + 8;
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2)
+        .text('PATIENT', pageLeft + 12, pY, { width: 45 });
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8.4)
+        .text(String(data.patientName || 'Walk-in'), pageLeft + 52, pY - 0.5, { width: 145, height: 11, ellipsis: true });
 
-      doc.font('Helvetica-Bold').text('Patient Add :', pageLeft + 205, pY)
-        .font('Helvetica').text(String(data.patientAddress || '-'), pageLeft + 264, pY, { width: 135, height: 12, ellipsis: true });
-      doc.font('Helvetica-Bold').text('Patient Mobile :', pageLeft + 205, pY + 14)
-        .font('Helvetica').text(String(data.patientMobile || '-'), pageLeft + 275, pY + 14, { width: 124 });
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2)
+        .text('DR. NAME', pageLeft + 12, pY + 15, { width: 45 });
+      doc.fillColor('#334155').font('Helvetica').fontSize(8)
+        .text(String(data.doctorName || '-'), pageLeft + 52, pY + 14.5, { width: 145, height: 11, ellipsis: true });
 
-      doc.font('Helvetica-Bold').text('BILL NO :', pageLeft + 410, pY)
-        .font('Helvetica').text(String(data.billNo || ''), pageLeft + 455, pY, { width: 78 });
-      doc.font('Helvetica-Bold').text('Date :', pageLeft + 410, pY + 14)
-        .font('Helvetica').text(billDate, pageLeft + 440, pY + 14, { width: 93 });
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2)
+        .text('ADDRESS', pageLeft + 204, pY, { width: 46 });
+      doc.fillColor('#334155').font('Helvetica').fontSize(7.8)
+        .text(String(data.patientAddress || '-'), pageLeft + 248, pY - 0.5, { width: 136, height: 11, ellipsis: true });
 
-      // Items Table
-      const tableTop = pY + 32;
-      const cols = [
-        { label: 'Sr.', w: 26, align: 'center' },
-        { label: 'Product Name', w: 162, align: 'left' },
-        { label: 'Packing', w: 54, align: 'center' },
-        { label: 'Batch No', w: 62, align: 'center' },
-        { label: 'Exp', w: 42, align: 'center' },
-        { label: 'Qty', w: 36, align: 'center' },
-        { label: 'M.R.P.', w: 50, align: 'right' },
-        { label: 'Disc%', w: 38, align: 'right' },
-        { label: 'Amount', w: pageWidth - 470, align: 'right' }
-      ];
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2)
+        .text('MOBILE', pageLeft + 204, pY + 15, { width: 46 });
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(8)
+        .text(String(data.patientMobile || '-'), pageLeft + 248, pY + 14.5, { width: 136, height: 11, ellipsis: true });
 
-      const headerRowH = 20;
-      doc.fillColor(themeColor).rect(pageLeft, tableTop, pageWidth, headerRowH).fill();
-      doc.lineWidth(0.75).strokeColor('#334155')
-        .moveTo(pageLeft, tableTop).lineTo(pageLeft + pageWidth, tableTop).stroke()
-        .moveTo(pageLeft, tableTop + headerRowH).lineTo(pageLeft + pageWidth, tableTop + headerRowH).stroke();
+      // Right Invoice Number + Date + Payment Pill
+      const invX = pageLeft + 394;
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2).text('BILL NO.', invX, pY, { width: 42 });
+      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8.4)
+        .text(String(data.billNo || ''), invX + 40, pY - 0.5, { width: 96, height: 11, ellipsis: true });
+
+      doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(7.2).text('DATE', invX, pY + 15, { width: 42 });
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(8)
+        .text(billDate, invX + 26, pY + 14.5, { width: 54 });
+
+      // Payment pill badge (mode + status)
+      const pillW = 54;
+      doc.fillColor(statusStyle.bg).lineWidth(0.6).strokeColor(statusStyle.border)
+        .roundedRect(invX + 82, pY + 12.5, pillW, 13, 3).fillAndStroke();
+      doc.fillColor(statusStyle.fg).font('Helvetica-Bold').fontSize(6.1)
+        .text(statusStyle.label, invX + 82, pY + 15.8, { width: pillW, align: 'center' });
+
+      // --- OPTIONAL PRESCRIPTION / RX STRIP ---
+      if (rxBandH > 0) {
+        doc.lineWidth(0.5).strokeColor('#fde68a')
+          .moveTo(pageLeft, rxTop).lineTo(pageLeft + pageWidth, rxTop).stroke();
+        doc.fillColor('#92400e').font('Helvetica-Bold').fontSize(7.3)
+          .text('Rx / Note:', pageLeft + 12, rxTop + 5, { width: 46 });
+        doc.fillColor('#451a03').font('Helvetica').fontSize(7.3)
+          .text(prescription, pageLeft + 56, rxTop + 5, { width: pageWidth - 68, height: rxBandH - 7, ellipsis: true });
+      }
+
+      // --- OPTIONAL BROUGHT FORWARD (B/F) STRIP ON PAGE 2+ ---
+      if (bfH > 0) {
+        doc.lineWidth(0.5).strokeColor('#c7d2fe')
+          .moveTo(pageLeft, bfTop).lineTo(pageLeft + pageWidth, bfTop).stroke();
+        doc.fillColor('#3730a3').font('Helvetica-Bold').fontSize(7.6)
+          .text(`Continued from Page ${pageIndex}`, pageLeft + 12, bfTop + 6, { width: 220 });
+        doc.fillColor('#1e1b4b').font('Helvetica-Bold').fontSize(7.8)
+          .text(`Brought Forward (B/F) :  Rs. ${fmtAmount(runningNetTotal)}`, pageLeft + pageWidth - 220, bfTop + 6, { width: 208, align: 'right' });
+      }
+
+      // --- TABLE HEADER ---
+      doc.lineWidth(0.75).strokeColor('#94a3b8')
+        .moveTo(pageLeft, tableTop).lineTo(pageLeft + pageWidth, tableTop).stroke();
 
       let colX = pageLeft;
       cols.forEach((c) => {
-        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8)
-          .text(c.label, colX + 3, tableTop + 6, { width: c.w - 6, align: c.align });
+        doc.fillColor(onThemeText).font('Helvetica-Bold').fontSize(7.8)
+          .text(c.label, colX + 4, tableTop + 7, { width: c.w - 8, align: c.align });
         colX += c.w;
       });
 
-      const bottomBlockH = 104;
-      const tableBodyTop = tableTop + headerRowH;
-      const tableBodyBottom = boxTop + boxHeight - bottomBlockH;
-      const rowH = (tableBodyBottom - tableBodyTop) / rowsPerPage;
-
-      // Vertical column borders
+      // Vertical subtle column separators in table body
+      const tableBodyTop = tableTop + tableHeaderH;
       colX = pageLeft;
       cols.forEach((c, idx) => {
         if (idx > 0) {
-          doc.lineWidth(0.5).strokeColor('#cbd5e1')
-            .moveTo(colX, tableTop).lineTo(colX, tableBodyBottom).stroke();
+          doc.lineWidth(0.4).strokeColor('#e2e8f0')
+            .moveTo(colX, tableBodyTop).lineTo(colX, tableBodyBottom).stroke();
         }
         colX += c.w;
       });
 
-      for (let idx = 0; idx < rowsPerPage; idx += 1) {
-        const item = pageItems[idx] || null;
-        const rY = tableBodyTop + idx * rowH;
-
-        if (idx % 2 === 1) {
-          doc.fillColor('#f8fafc').rect(pageLeft + 0.5, rY, pageWidth - 1, rowH).fill();
-        }
-        doc.lineWidth(0.4).strokeColor('#e2e8f0')
-          .moveTo(pageLeft, rY + rowH).lineTo(pageLeft + pageWidth, rY + rowH).stroke();
-
-        const rowNo = pageIndex * rowsPerPage + idx + 1;
-        let values;
-        if (!item) {
-          values = [String(rowNo), '', '', '', '', '', '', '', ''];
-        } else {
+      // --- DYNAMIC ITEM ROWS (ZERO EMPTY PLACEHOLDER ROWS) ---
+      if (pageEntries.length === 0) {
+        doc.fillColor('#94a3b8').font('Helvetica-Oblique').fontSize(8.5)
+          .text('No medicines added to this bill.', pageLeft, tableBodyTop + 12, { width: pageWidth, align: 'center' });
+      } else {
+        let curY = tableBodyTop;
+        pageEntries.forEach((entry, idx) => {
+          const { item, rowNo, rowH } = entry;
           const { gross, net, gstAmount } = lineValues(item);
           runningGrossTotal += gross;
           runningNetTotal += net;
           runningGstTotal += gstAmount;
 
-          const nameWithHsn = item.hsn ? `${item.productName} [${item.hsn}]` : item.productName;
-          values = [
-            String(rowNo),
-            String(nameWithHsn || ''),
-            String(item.packing || ''),
-            String(item.batchNo || ''),
-            String(item.exp || ''),
-            String(item.quantity || ''),
-            String(item.mrp || ''),
-            item.discount ? `${item.discount}%` : '',
-            fmtAmount(net)
-          ];
-        }
-
-        let cx = pageLeft;
-        cols.forEach((c, cIdx) => {
-          if (values[cIdx]) {
-            doc.fillColor(item ? '#0f172a' : '#94a3b8')
-              .font(cIdx === 1 || cIdx === 8 ? 'Helvetica-Bold' : 'Helvetica')
-              .fontSize(7.8)
-              .text(values[cIdx], cx + 3, rY + (rowH - 8) / 2, {
-                width: c.w - 6,
-                align: c.align,
-                height: rowH - 2,
-                ellipsis: true
-              });
+          if (idx % 2 === 1) {
+            doc.fillColor('#f8fafc').rect(pageLeft + 0.8, curY, pageWidth - 1.6, rowH).fill();
           }
-          cx += c.w;
+
+          // Re-draw vertical dividers cleanly over zebra fill
+          let vX = pageLeft;
+          cols.forEach((c, cIdx) => {
+            if (cIdx > 0) {
+              doc.lineWidth(0.35).strokeColor('#e2e8f0')
+                .moveTo(vX, curY).lineTo(vX, curY + rowH).stroke();
+            }
+            vX += c.w;
+          });
+
+          const textY = curY + 6.5;
+          let cx = pageLeft;
+          cols.forEach((c, cIdx) => {
+            if (cIdx === 1) {
+              doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8)
+                .text(String(item.productName || ''), cx + 4, curY + 5, { width: c.w - 8 });
+              if (item.hsn && String(item.hsn).trim()) {
+                doc.fillColor('#64748b').font('Helvetica').fontSize(6.6)
+                  .text(`HSN: ${String(item.hsn).trim()}`, cx + 4, curY + rowH - 10, { width: c.w - 8 });
+              }
+            } else {
+              let val = '';
+              if (cIdx === 0) val = String(rowNo);
+              else if (cIdx === 2) val = String(item.packing || '-');
+              else if (cIdx === 3) val = String(item.batchNo || '-');
+              else if (cIdx === 4) val = String(item.exp || '-');
+              else if (cIdx === 5) val = String(item.quantity || '');
+              else if (cIdx === 6) val = fmtAmount(item.mrp);
+              else if (cIdx === 7) val = Number(item.discount) > 0 ? `${item.discount}%` : '-';
+              else if (cIdx === 8) val = fmtAmount(net);
+
+              doc.fillColor(cIdx === 8 ? '#0f172a' : cIdx === 0 ? '#64748b' : '#334155')
+                .font(cIdx === 8 || cIdx === 5 ? 'Helvetica-Bold' : 'Helvetica')
+                .fontSize(7.8)
+                .text(val, cx + 4, textY, { width: c.w - 8, align: c.align, height: rowH - 8, ellipsis: true });
+            }
+            cx += c.w;
+          });
+
+          // Horizontal row bottom border
+          doc.lineWidth(0.45).strokeColor('#e2e8f0')
+            .moveTo(pageLeft, curY + rowH).lineTo(pageLeft + pageWidth, curY + rowH).stroke();
+          curY += rowH;
         });
       }
 
-      // Bottom Block Divider
-      doc.lineWidth(0.75).strokeColor('#334155')
+      // Strong divider above footer block
+      doc.lineWidth(0.85).strokeColor('#94a3b8')
         .moveTo(pageLeft, tableBodyBottom).lineTo(pageLeft + pageWidth, tableBodyBottom).stroke();
 
-      const subtotal = runningGrossTotal;
-      const grandTotal = runningNetTotal;
-      const lessDiscount = Math.max(0, subtotal - grandTotal);
-      const amountInWords = `Rupees ${toWordsIndian(grandTotal)} Only`;
-
-      // Left Notes Column
-      const bY = tableBodyBottom + 8;
-      let noteY = bY;
-      doc.fillColor('#334155').font('Helvetica').fontSize(7.5);
-      if (termsLine1) {
-        doc.text(termsLine1, pageLeft + 10, noteY, { width: 235 });
-        noteY += 11;
-      }
-      if (termsLine2) {
-        doc.text(termsLine2, pageLeft + 10, noteY, { width: 235 });
-        noteY += 11;
-      }
-      if (jurisdictionCity) {
-        doc.text(`Subject to ${jurisdictionCity} jurisdiction only.`, pageLeft + 10, noteY, { width: 235 });
-        noteY += 11;
-      }
-      if (runningGstTotal > 0) {
-        doc.text(
-          `Incl. GST (CGST Rs.${fmtAmount(runningGstTotal / 2)} + SGST Rs.${fmtAmount(runningGstTotal / 2)})`,
-          pageLeft + 10,
-          noteY,
-          { width: 235 }
-        );
-        noteY += 12;
-      }
-      doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8)
-        .text(amountInWords, pageLeft + 10, noteY + 2, { width: 235 });
-
-      // Center QR & Signatory
-      const signX = pageLeft + 255;
-      if (qrBuf && qrBuf.length > 0) {
-        try {
-          doc.image(qrBuf, signX + 35, bY, { fit: [42, 42] });
-        } catch (_e) {
-          // ignore
-        }
-      }
-      doc.fillColor('#0f172a').font('Helvetica-BoldOblique').fontSize(10)
-        .text(signatoryName, signX, bY + 52, { width: 112, align: 'center' });
-      doc.fillColor('#475569').font('Helvetica').fontSize(7.5)
-        .text('Signatory', signX, bY + 66, { width: 112, align: 'center' });
-
-      // Right Totals Column
-      const totX = pageLeft + 382;
-      const totW = pageWidth - 392;
-      if (isLastPage) {
-        doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
-          .text('SUB TOTAL', totX, bY + 6, { width: 75 })
-          .font('Helvetica-Bold').text(fmtAmount(subtotal), totX + 75, bY + 6, { width: totW - 75, align: 'right' });
-
-        doc.fillColor('#334155').font('Helvetica').fontSize(8.5)
-          .text('LESS DISCOUNT', totX, bY + 24, { width: 75 })
-          .font('Helvetica-Bold').text(fmtAmount(lessDiscount), totX + 75, bY + 24, { width: totW - 75, align: 'right' });
-
-        doc.lineWidth(0.75).strokeColor('#334155')
-          .moveTo(totX, bY + 42).lineTo(totX + totW, bY + 42).stroke();
-
-        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10.5)
-          .text('GRAND TOTAL', totX, bY + 50, { width: 82 })
-          .text(`Rs. ${fmtAmount(grandTotal)}`, totX + 82, bY + 50, { width: totW - 82, align: 'right' });
+      // --- FOOTER BLOCK ---
+      if (!isLastPage) {
+        const cfY = tableBodyBottom + 13;
+        doc.fillColor('#475569').font('Helvetica-Oblique').fontSize(8)
+          .text(`Continued on Page ${pageIndex + 2} of ${totalPages}...`, pageLeft + 12, cfY, { width: 220 });
+        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8.8)
+          .text(`Carried Forward (C/F) :  Rs. ${fmtAmount(runningNetTotal)}`, pageLeft + pageWidth - 260, cfY - 0.5, { width: 248, align: 'right' });
       } else {
-        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10)
-          .text('C/F TOTAL', totX, bY + 32, { width: 82 })
-          .text(`Rs. ${fmtAmount(grandTotal)}`, totX + 82, bY + 32, { width: totW - 82, align: 'right' });
-      }
+        const subtotal = runningGrossTotal;
+        const grandTotal = runningNetTotal;
+        const lessDiscount = Math.max(0, subtotal - grandTotal);
+        const amountInWords = `Rupees ${toWordsIndian(grandTotal)} Only`;
+        const bY = tableBodyBottom + 10;
 
-      // Paid / Due Stamp
-      if (showStamp && isLastPage) {
+        // 1) Left Column: Terms, GST Split, Payment Mode & Amount in Words (x: 38 .. 231)
+        const leftW = 193;
+        let noteY = bY;
+        doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(6.6)
+          .text('TERMS & CONDITIONS', pageLeft + 12, noteY, { width: leftW });
+        noteY += 9;
+        doc.fillColor('#334155').font('Helvetica').fontSize(7.1);
+        if (termsLine1) {
+          doc.text(`• ${termsLine1}`, pageLeft + 12, noteY, { width: leftW });
+          noteY = doc.y + 1.5;
+        }
+        if (termsLine2) {
+          doc.text(`• ${termsLine2}`, pageLeft + 12, noteY, { width: leftW });
+          noteY = doc.y + 1.5;
+        }
+        if (jurisdictionCity) {
+          doc.text(`• Subject to ${jurisdictionCity} jurisdiction only.`, pageLeft + 12, noteY, { width: leftW });
+          noteY = doc.y + 2;
+        }
+        if (runningGstTotal > 0) {
+          doc.fillColor('#475569').font('Helvetica-Bold').fontSize(6.9)
+            .text(
+              `Incl. GST: CGST Rs.${fmtAmount(runningGstTotal / 2)} + SGST Rs.${fmtAmount(runningGstTotal / 2)}`,
+              pageLeft + 12,
+              noteY + 1,
+              { width: leftW }
+            );
+        }
+
+        // Amount in Words highlighted pill
+        const wordsBoxY = bY + 69;
+        doc.fillColor('#f1f5f9').lineWidth(0.5).strokeColor('#cbd5e1')
+          .roundedRect(pageLeft + 12, wordsBoxY, leftW, 33, 4).fillAndStroke();
+        doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(6.2)
+          .text('AMOUNT IN WORDS', pageLeft + 18, wordsBoxY + 4, { width: leftW - 12 });
+        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.3)
+          .text(amountInWords, pageLeft + 18, wordsBoxY + 12.5, { width: leftW - 12, height: 19, ellipsis: true });
+
+        // 2) Middle-Left Column: Framed UPI QR Code (x: 239 .. 299)
+        const qrBoxX = pageLeft + 213;
+        if (qrBuf && qrBuf.length > 0) {
+          doc.fillColor('#ffffff').lineWidth(0.6).strokeColor('#cbd5e1')
+            .roundedRect(qrBoxX, bY + 6, 58, 58, 4).fillAndStroke();
+          try {
+            doc.image(qrBuf, qrBoxX + 4, bY + 10, { fit: [50, 50] });
+          } catch (_e) {
+            // ignore invalid QR buffer
+          }
+          doc.fillColor('#475569').font('Helvetica-Bold').fontSize(6.4)
+            .text('SCAN TO PAY', qrBoxX - 4, bY + 69, { width: 66, align: 'center' });
+          doc.fillColor('#64748b').font('Helvetica').fontSize(6)
+            .text(`Mode: ${paymentMode}`, qrBoxX - 4, bY + 78, { width: 66, align: 'center' });
+        }
+
+        // 3) Middle-Right Column: Crisp Stamp + Authorised Signatory (x: 307 .. 391)
+        const signX = pageLeft + 279;
+        const signW = 84;
+        if (showStamp) {
+          doc.save();
+          doc.translate(signX + 4, bY + 16);
+          doc.rotate(-10);
+          doc.opacity(0.45);
+          doc.lineWidth(1.6).strokeColor(statusStyle.stamp).roundedRect(0, 0, 74, 21, 3).stroke();
+          doc.lineWidth(0.5).strokeColor(statusStyle.stamp).roundedRect(2.5, 2.5, 69, 16, 2).stroke();
+          doc.fillColor(statusStyle.stamp).font('Helvetica-Bold').fontSize(8.2)
+            .text(statusStyle.label, 0, 6.8, { width: 74, align: 'center' });
+          doc.restore();
+        }
+        doc.fillColor('#0f172a').font('Helvetica-BoldOblique').fontSize(9)
+          .text(signatoryName, signX, bY + 62, { width: signW, align: 'center', height: 14, ellipsis: true });
+        doc.lineWidth(0.5).strokeColor('#94a3b8')
+          .moveTo(signX + 6, bY + 76).lineTo(signX + signW - 6, bY + 76).stroke();
+        doc.fillColor('#64748b').font('Helvetica').fontSize(6.5)
+          .text('Authorised Signatory', signX, bY + 80, { width: signW, align: 'center' });
+
+        // 4) Right Column: VIP Totals Summary Card (x: 399 .. 555)
+        const totCardX = pageLeft + pageWidth - 168;
+        const totCardW = 156;
+        doc.fillColor('#f8fafc').lineWidth(0.6).strokeColor('#cbd5e1')
+          .roundedRect(totCardX, bY, totCardW, 102, 5).fillAndStroke();
+
+        doc.fillColor('#64748b').font('Helvetica').fontSize(6.7)
+          .text(`${items.length} item(s) • Qty: ${Number(totalQtyAll.toFixed(2))} • ${paymentMode}`, totCardX + 8, bY + 7, { width: totCardW - 16, height: 10, ellipsis: true });
+
+        doc.lineWidth(0.4).strokeColor('#e2e8f0')
+          .moveTo(totCardX + 8, bY + 19).lineTo(totCardX + totCardW - 8, bY + 19).stroke();
+
+        doc.fillColor('#334155').font('Helvetica').fontSize(7.8)
+          .text('SUB TOTAL', totCardX + 8, bY + 26, { width: 72 })
+          .font('Helvetica-Bold').fillColor('#0f172a')
+          .text(`Rs. ${fmtAmount(subtotal)}`, totCardX + 80, bY + 26, { width: totCardW - 88, align: 'right' });
+
+        doc.fillColor('#334155').font('Helvetica').fontSize(7.8)
+          .text('DISCOUNT', totCardX + 8, bY + 42, { width: 72 })
+          .font('Helvetica-Bold').fillColor(lessDiscount > 0 ? '#dc2626' : '#64748b')
+          .text(lessDiscount > 0 ? `-Rs. ${fmtAmount(lessDiscount)}` : 'Rs. 0.00', totCardX + 80, bY + 42, { width: totCardW - 88, align: 'right' });
+
+        if (runningGstTotal > 0) {
+          doc.fillColor('#64748b').font('Helvetica').fontSize(7.1)
+            .text('Incl. GST', totCardX + 8, bY + 56, { width: 72 })
+            .text(`Rs. ${fmtAmount(runningGstTotal)}`, totCardX + 80, bY + 56, { width: totCardW - 88, align: 'right' });
+        }
+
+        // Solid theme accent Grand Total bar at bottom of totals card
         doc.save();
-        doc.translate(pageLeft + pageWidth - 135, bY - 35);
-        doc.rotate(-14);
-        doc.opacity(0.28);
-        doc.lineWidth(2).strokeColor(stampColor).roundedRect(0, 0, 92, 26, 4).stroke();
-        doc.fillColor(stampColor).font('Helvetica-Bold').fontSize(11)
-          .text(stampLabel, 0, 7, { width: 92, align: 'center' });
+        doc.roundedRect(totCardX, bY + 70, totCardW, 32, 5).clip();
+        doc.fillColor(themeColor).rect(totCardX, bY + 70, totCardW, 32).fill();
         doc.restore();
+        doc.fillColor(themeColor).rect(totCardX, bY + 70, totCardW, 6).fill();
+
+        doc.fillColor(onThemeText).font('Helvetica-Bold').fontSize(7.8)
+          .text('GRAND TOTAL', totCardX + 8, bY + 82, { width: 66 })
+          .fontSize(10)
+          .text(`Rs. ${fmtAmount(grandTotal)}`, totCardX + 68, bY + 80.5, { width: totCardW - 76, align: 'right' });
       }
 
+      // Optional bottom custom footer note outside card
       if (footerNote) {
-        doc.fillColor('#475569').font('Helvetica').fontSize(8)
-          .text(footerNote, pageLeft, boxTop + boxHeight + 8, { width: pageWidth, align: 'center' });
+        doc.fillColor('#475569').font('Helvetica').fontSize(7.8)
+          .text(footerNote, pageLeft, boxBottom + 8, { width: pageWidth, align: 'center' });
+      } else {
+        doc.fillColor('#94a3b8').font('Helvetica').fontSize(6.8)
+          .text(
+            `Thank you for your visit! Get well soon.${totalPages > 1 ? `  •  Page ${pageIndex + 1} of ${totalPages}` : ''}`,
+            pageLeft,
+            boxBottom + 7,
+            { width: pageWidth, align: 'center' }
+          );
       }
     });
   });
@@ -445,10 +673,27 @@ async function generateThermalBillPdf(data) {
   const billDate = resolveBillDate(data.billDate);
   const paymentMode = String(data.paymentMode || 'Cash').trim();
   const paymentStatus = String(data.paymentStatus || 'Paid').trim();
+  const prescription = String(data.prescription || '').trim();
   const qrBuf = dataUriToBuffer(data.upiQrCodeUrl);
 
   const widthPt = 226.77; // 80mm
-  const estimatedHeight = Math.max(360, 250 + items.length * 24 + (qrBuf ? 95 : 0));
+  const itemHeightEstimate = items.reduce((sum, it) => {
+    const lines = Math.max(1, Math.ceil(String(it.productName || '').length / 18));
+    const hasMeta = Boolean(it.batchNo || it.exp);
+    return sum + lines * 10.5 + (hasMeta ? 9 : 0) + 5;
+  }, 0);
+  const rxEstimate = prescription ? Math.max(1, Math.ceil(prescription.length / 32)) * 10 + 12 : 0;
+  const headerLines = [
+    data.storeTagline,
+    data.storeAddress,
+    data.storePhone,
+    data.gstin ? `GSTIN: ${data.gstin}` : '',
+    data.drugLicense1 ? `DL: ${data.drugLicense1}` : ''
+  ].filter(Boolean).length;
+  const estimatedHeight = Math.max(
+    300,
+    210 + headerLines * 11 + itemHeightEstimate + rxEstimate + (data.doctorName ? 12 : 0) + (qrBuf ? 92 : 0)
+  );
 
   const doc = new PDFDocument({
     size: [widthPt, estimatedHeight],

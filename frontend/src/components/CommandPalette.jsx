@@ -25,13 +25,14 @@ function CommandPalette({ open, onClose, onNavigateTab, onOpenZReport, onToggleD
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
         const [bRes, mRes, pRes] = await Promise.all([
-          fetch(`${API_BASE}/api/bills?search=${encodeURIComponent(q)}&limit=4`, { credentials: 'include' }),
-          fetch(`${API_BASE}/api/medicines/search?q=${encodeURIComponent(q)}`, { credentials: 'include' }),
-          fetch(`${API_BASE}/api/patients/search?q=${encodeURIComponent(q)}`, { credentials: 'include' })
+          fetch(`${API_BASE}/api/bills?search=${encodeURIComponent(q)}&limit=4`, { credentials: 'include', signal: controller.signal }),
+          fetch(`${API_BASE}/api/medicines/search?q=${encodeURIComponent(q)}`, { credentials: 'include', signal: controller.signal }),
+          fetch(`${API_BASE}/api/patients/search?q=${encodeURIComponent(q)}`, { credentials: 'include', signal: controller.signal })
         ]);
         const [bData, mData, pData] = await Promise.all([
           bRes.ok ? bRes.json() : { data: [] },
@@ -49,7 +50,10 @@ function CommandPalette({ open, onClose, onNavigateTab, onOpenZReport, onToggleD
       }
     }, 200);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, open]);
 
   if (!open) return null;

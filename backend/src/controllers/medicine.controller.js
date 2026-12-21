@@ -27,24 +27,109 @@ function sortFefoMedicines(list) {
   });
 }
 
+const SEARCH_PROJECTION = 'name price purchasePrice stock packing batchNo exp barcode hsn gstRate scheduleType';
+
+let backfillDone = false;
+let backfillPromise = null;
+
+async function ensureLowerFieldsBackfilled() {
+  if (backfillDone) return;
+  if (!backfillPromise) {
+    backfillPromise = (async () => {
+      const missing = await Medicine.find({
+        $or: [{ nameLower: { $exists: false } }, { batchNoLower: { $exists: false } }]
+      })
+        .select('_id name batchNo')
+        .lean();
+
+      if (missing.length > 0) {
+        const ops = missing.map((m) => ({
+          updateOne: {
+            filter: { _id: m._id },
+            update: {
+              $set: {
+                nameLower: String(m.name || '').trim().toLowerCase(),
+                batchNoLower: String(m.batchNo || '').trim().toLowerCase()
+              }
+            }
+          }
+        }));
+        await Medicine.bulkWrite(ops, { ordered: false });
+      }
+      backfillDone = true;
+    })().catch((err) => {
+      backfillPromise = null;
+      console.error('Medicine lower-field backfill error:', err);
+    });
+  }
+  await backfillPromise;
+}
+
 // @desc    Autocomplete search medicines by name, batchNo, or barcode with FEFO ranking
 // @route   GET /api/medicines/search
 // @access  Private
 const searchMedicines = async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim();
-    const safe = escapeRegex(q);
-    const query = q
-      ? {
-          $or: [
-            { name: { $regex: safe, $options: 'i' } },
-            { batchNo: { $regex: safe, $options: 'i' } },
-            { barcode: { $regex: `^${safe}$`, $options: 'i' } }
-          ]
-        }
-      : {};
+    await ensureLowerFieldsBackfilled();
 
-    const raw = await Medicine.find(query).limit(40).lean();
+    const q = String(req.query.q || '').trim();
+    const qLower = q.toLowerCase();
+    let raw = [];
+
+    if (!qLower) {
+      raw = await Medicine.find({ stock: { $gt: 0 } })
+        .select(SEARCH_PROJECTION)
+        .sort({ nameLower: 1 })
+        .limit(20)
+        .lean();
+      if (raw.length === 0) {
+        raw = await Medicine.find().select(SEARCH_PROJECTION).sort({ nameLower: 1 }).limit(20).lean();
+      }
+    } else {
+      const safeLower = escapeRegex(qLower);
+
+      // 1) Fast exact barcode lookup (uses barcode index)
+      const barcodeMatches = await Medicine.find({ barcode: q })
+        .select(SEARCH_PROJECTION)
+        .limit(10)
+        .lean();
+
+      // 2) Indexed prefix search on nameLower / batchNoLower (B-tree IXSCAN, O(log N))
+      const prefixMatches = await Medicine.find({
+        $or: [
+          { nameLower: { $regex: `^${safeLower}` } },
+          { batchNoLower: { $regex: `^${safeLower}` } }
+        ]
+      })
+        .select(SEARCH_PROJECTION)
+        .sort({ stock: -1, nameLower: 1 })
+        .limit(30)
+        .lean();
+
+      const seenIds = new Set();
+      for (const m of [...barcodeMatches, ...prefixMatches]) {
+        const id = String(m._id);
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          raw.push(m);
+        }
+      }
+
+      // 3) Substring fallback only when prefix matches are few (e.g. searching "650" for "Dolo 650")
+      if (raw.length < 10 && qLower.length >= 2) {
+        const fallbackMatches = await Medicine.find({
+          _id: { $nin: Array.from(seenIds) },
+          nameLower: { $regex: safeLower }
+        })
+          .select(SEARCH_PROJECTION)
+          .sort({ stock: -1, nameLower: 1 })
+          .limit(20 - raw.length)
+          .lean();
+
+        raw.push(...fallbackMatches);
+      }
+    }
+
     const sorted = sortFefoMedicines(raw).slice(0, 20);
 
     // Tag first valid non-expired, in-stock batch per medicine name as FEFO recommended
