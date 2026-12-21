@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-
 import { API_BASE } from '../config.js';
 
 function Login() {
@@ -10,9 +9,19 @@ function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [brand, setBrand] = useState({
+    appBrandName: 'MedBill Pro',
+    storeName: 'Pharmacy Management & Billing',
+    storeLogo: '',
+    planName: 'PRO COMMERCIAL'
+  });
 
   useEffect(() => {
     document.body.classList.add('login-page');
+    fetch(`${API_BASE}/auth/brand`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setBrand(d))
+      .catch(() => {});
     return () => document.body.classList.remove('login-page');
   }, []);
 
@@ -48,8 +57,19 @@ function Login() {
     <div className="login-shell">
       <div className="login-left">
         <div className="left-content">
-          <div className="left-chant">जय श्री राम</div>
-          <img src="/Anubhav.png" alt="Anubhav Billing logo" className="login-logo" />
+          <div className="login-brand-pill">{brand.planName || 'PRO COMMERCIAL'}</div>
+          <img
+            src={brand.storeLogo || '/Anubhav.png'}
+            alt={`${brand.appBrandName} logo`}
+            className="login-logo"
+          />
+          <h2 className="login-brand-title">{brand.appBrandName || 'MedBill Pro'}</h2>
+          <p className="login-brand-sub">{brand.storeName}</p>
+          <div className="login-feature-list">
+            <span>⚡ A4 &amp; 80mm Thermal POS</span>
+            <span>💊 FEFO Batch &amp; Schedule H1</span>
+            <span>📊 Profit, Khata &amp; GSTR-1</span>
+          </div>
         </div>
       </div>
 
@@ -57,7 +77,7 @@ function Login() {
         <div className="login-form-wrap">
           <div className="form-header">
             <h1>Sign in</h1>
-            <p>Use the administrator credentials provided for your store.</p>
+            <p>Access your pharmacy billing &amp; inventory workspace.</p>
           </div>
 
           <form onSubmit={handleLogin}>
@@ -83,7 +103,7 @@ function Login() {
                     onChange={(e) => setUsername(e.target.value)}
                     required
                     autoComplete="username"
-                    placeholder="Username"
+                    placeholder="Enter username"
                   />
                 </div>
               </div>
@@ -101,7 +121,7 @@ function Login() {
                     onChange={(e) => setPassword(e.target.value)}
                     required
                     autoComplete="current-password"
-                    placeholder="Password"
+                    placeholder="Enter password"
                   />
                   <button
                     type="button"
@@ -116,13 +136,13 @@ function Login() {
             </div>
 
             <button className={`primary-btn ${loading ? 'loading' : ''}`} type="submit" disabled={loading}>
-              <span className="btn-label">{loading ? 'Signing in...' : 'Sign In'}</span>
+              <span className="btn-label">{loading ? 'Signing in...' : 'Sign In to Workspace'}</span>
               <span className="btn-spinner"></span>
             </button>
           </form>
 
           <div className="form-footer">
-            <p>Authorized personnel only. Unauthorized access is prohibited.</p>
+            <p>Role-based access enabled for Store Owners &amp; Counter Staff.</p>
             <div className="secured">
               <svg
                 viewBox="0 0 24 24"
@@ -135,7 +155,7 @@ function Login() {
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
               </svg>
-              Secured session
+              Encrypted session &amp; audit logging active
             </div>
           </div>
         </div>

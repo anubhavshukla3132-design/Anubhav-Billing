@@ -1,24 +1,40 @@
 const Bill = require('../models/Bill');
 const Medicine = require('../models/Medicine');
 const { Parser } = require('json2csv');
+const { round2 } = require('../utils/billingMath');
 
-exports.exportBills = async (req, res) => {
+exports.exportBills = async (_req, res) => {
   try {
-    const bills = await Bill.find().populate('patient').sort({ createdAt: -1 });
-    const formattedBills = bills.map(bill => ({
+    const bills = await Bill.find().populate('patient').sort({ createdAt: -1 }).lean();
+    const formattedBills = bills.map((bill) => ({
       'Invoice No': bill.invoiceNumber,
-      'Date': new Date(bill.createdAt).toLocaleDateString(),
-      'Patient Name': bill.patient?.name || 'Walk-in',
-      'Patient Mobile': bill.patient?.phone || 'N/A',
+      Date: bill.createdAt ? new Date(bill.createdAt).toLocaleDateString('en-GB') : '',
+      'Patient Name': bill.patient?.name || bill.patientSnapshot?.name || 'Walk-in',
+      'Patient Mobile': bill.patient?.phone || bill.patientSnapshot?.phone || 'N/A',
       'Doctor Name': bill.doctorName || 'N/A',
-      'Total Amount': bill.finalTotal.toFixed(2),
-      'Created By': bill.createdBy
+      'Payment Mode': bill.paymentMode || 'Cash',
+      'Payment Status': bill.paymentStatus || 'Paid',
+      'Total Amount': Number(bill.finalTotal || 0).toFixed(2),
+      'Returned Amount': Number(bill.returnedTotal || 0).toFixed(2),
+      'Created By': bill.createdBy || 'Admin'
     }));
 
-    const json2csv = new Parser();
+    const fields = [
+      'Invoice No',
+      'Date',
+      'Patient Name',
+      'Patient Mobile',
+      'Doctor Name',
+      'Payment Mode',
+      'Payment Status',
+      'Total Amount',
+      'Returned Amount',
+      'Created By'
+    ];
+    const json2csv = new Parser({ fields });
     const csv = json2csv.parse(formattedBills);
 
-    res.header('Content-Type', 'text/csv');
+    res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment('Anubhav_Billing_Invoices.csv');
     return res.send(csv);
   } catch (error) {
@@ -27,27 +43,186 @@ exports.exportBills = async (req, res) => {
   }
 };
 
-exports.exportMedicines = async (req, res) => {
+exports.exportMedicines = async (_req, res) => {
   try {
-    const medicines = await Medicine.find().sort({ name: 1 });
-    const formattedMeds = medicines.map(med => ({
+    const medicines = await Medicine.find().sort({ name: 1, batchNo: 1 }).lean();
+    const formattedMeds = medicines.map((med) => ({
       'Medicine Name': med.name,
-      'Stock Remaining': med.stock,
-      'MRP (₹)': med.price,
-      'Packing': med.packing || '',
       'Batch No': med.batchNo || '',
-      'Expiry': med.exp || '',
-      'Created On': new Date(med.createdAt).toLocaleDateString()
+      Packing: med.packing || '',
+      Expiry: med.exp || '',
+      Barcode: med.barcode || '',
+      'Purchase Rate (INR)': Number(med.purchasePrice || 0).toFixed(2),
+      'MRP (INR)': Number(med.price || 0).toFixed(2),
+      'Stock Remaining': med.stock ?? 0,
+      HSN: med.hsn || '',
+      'GST %': med.gstRate ?? 0,
+      'Updated On': med.updatedAt
+        ? new Date(med.updatedAt).toLocaleDateString('en-GB')
+        : med.createdAt
+          ? new Date(med.createdAt).toLocaleDateString('en-GB')
+          : 'N/A'
     }));
 
-    const json2csv = new Parser();
+    const fields = [
+      'Medicine Name',
+      'Batch No',
+      'Packing',
+      'Expiry',
+      'Barcode',
+      'Purchase Rate (INR)',
+      'MRP (INR)',
+      'Stock Remaining',
+      'HSN',
+      'GST %',
+      'Updated On'
+    ];
+    const json2csv = new Parser({ fields });
     const csv = json2csv.parse(formattedMeds);
 
-    res.header('Content-Type', 'text/csv');
+    res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment('Anubhav_Billing_Inventory.csv');
     return res.send(csv);
   } catch (error) {
     console.error('Export Medicines Error:', error);
     res.status(500).json({ error: 'Failed to export medicines' });
+  }
+};
+
+// CA-ready GSTR-1 HSN + GST slab summary CSV
+exports.exportGstr1 = async (req, res) => {
+  try {
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    const query = {};
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(`${from}T00:00:00.000+05:30`);
+      if (to) query.createdAt.$lte = new Date(`${to}T23:59:59.999+05:30`);
+    }
+
+    const bills = await Bill.find(query).lean();
+    const buckets = new Map();
+
+    for (const bill of bills) {
+      for (const item of bill.items || []) {
+        const netQty = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
+        if (netQty <= 0) continue;
+        const unitNet = (item.total || 0) / Math.max(1, item.quantity || 1);
+        const grossValue = round2(unitNet * netQty);
+        const gstRate = Number(item.gstRate) || 0;
+        const hsn = String(item.hsn || '3004').trim() || '3004';
+        const key = `${hsn}::${gstRate}`;
+
+        const taxable = gstRate > 0 ? round2((grossValue * 100) / (100 + gstRate)) : grossValue;
+        const totalTax = round2(grossValue - taxable);
+
+        const prev = buckets.get(key) || {
+          HSN: hsn,
+          'GST Rate (%)': gstRate,
+          'Total Quantity': 0,
+          'Total Invoice Value': 0,
+          'Taxable Value': 0,
+          'CGST Amount': 0,
+          'SGST Amount': 0,
+          'Total Tax': 0
+        };
+
+        prev['Total Quantity'] += netQty;
+        prev['Total Invoice Value'] = round2(prev['Total Invoice Value'] + grossValue);
+        prev['Taxable Value'] = round2(prev['Taxable Value'] + taxable);
+        prev['Total Tax'] = round2(prev['Total Tax'] + totalTax);
+        prev['CGST Amount'] = round2(prev['Total Tax'] / 2);
+        prev['SGST Amount'] = round2(prev['Total Tax'] / 2);
+        buckets.set(key, prev);
+      }
+    }
+
+    const rows = Array.from(buckets.values()).sort((a, b) => a.HSN.localeCompare(b.HSN));
+    const fields = [
+      'HSN',
+      'GST Rate (%)',
+      'Total Quantity',
+      'Total Invoice Value',
+      'Taxable Value',
+      'CGST Amount',
+      'SGST Amount',
+      'Total Tax'
+    ];
+    const csv = new Parser({ fields }).parse(rows);
+
+    res.header('Content-Type', 'text/csv; charset=utf-8');
+    res.attachment(`Anubhav_GSTR1_HSN_Summary_${from || 'all'}.csv`);
+    return res.send(csv);
+  } catch (error) {
+    console.error('Export GSTR1 Error:', error);
+    res.status(500).json({ error: 'Failed to export GSTR-1 summary' });
+  }
+};
+
+// Govt-compliance Schedule H / H1 / X Narcotic Register CSV
+exports.exportScheduleH1 = async (req, res) => {
+  try {
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    const query = {};
+    if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(`${from}T00:00:00.000+05:30`);
+      if (to) query.createdAt.$lte = new Date(`${to}T23:59:59.999+05:30`);
+    }
+
+    const [bills, scheduledMeds] = await Promise.all([
+      Bill.find(query).populate('patient').sort({ createdAt: -1 }).lean(),
+      Medicine.find({ scheduleType: { $in: ['H', 'H1', 'X'] } }).select('name scheduleType').lean()
+    ]);
+
+    const scheduleByName = new Map(scheduledMeds.map((m) => [m.name.toLowerCase(), m.scheduleType]));
+    const rows = [];
+
+    for (const b of bills) {
+      for (const item of b.items || []) {
+        const sched =
+          item.scheduleType && item.scheduleType !== 'OTC'
+            ? item.scheduleType
+            : scheduleByName.get(String(item.name || '').toLowerCase());
+        if (!sched || sched === 'OTC') continue;
+
+        rows.push({
+          Date: b.billDate || new Date(b.createdAt).toLocaleDateString('en-GB'),
+          'Invoice No': b.invoiceNumber,
+          Schedule: sched,
+          'Medicine Name': item.name,
+          'Batch No': item.batchNo || '',
+          Expiry: item.exp || '',
+          'Qty Sold': Math.max(0, (item.quantity || 0) - (item.returnedQty || 0)),
+          'Prescribing Doctor': b.doctorName || 'Not Specified',
+          'Patient Name': b.patient?.name || b.patientSnapshot?.name || 'Walk-in',
+          'Patient Phone': b.patient?.phone || b.patientSnapshot?.phone || '',
+          'Patient Address': b.patient?.address || b.patientSnapshot?.address || ''
+        });
+      }
+    }
+
+    const fields = [
+      'Date',
+      'Invoice No',
+      'Schedule',
+      'Medicine Name',
+      'Batch No',
+      'Expiry',
+      'Qty Sold',
+      'Prescribing Doctor',
+      'Patient Name',
+      'Patient Phone',
+      'Patient Address'
+    ];
+    const csv = new Parser({ fields }).parse(rows);
+    res.header('Content-Type', 'text/csv; charset=utf-8');
+    res.attachment(`Schedule_H1_Register_${from || 'all'}.csv`);
+    return res.send(csv);
+  } catch (error) {
+    console.error('Export Schedule H1 Error:', error);
+    res.status(500).json({ error: 'Failed to export Schedule H1 register' });
   }
 };

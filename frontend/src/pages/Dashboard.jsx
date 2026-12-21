@@ -1,40 +1,56 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../components/Toast.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
-
+import CommandPalette from '../components/CommandPalette.jsx';
 import { API_BASE } from '../config.js';
+import { computeAmount, getExpiryClass, openWhatsAppBill, sharePdfFile } from '../utils/billing.js';
 
-const getDefaultForm = () => ({
-  storeName: 'KRISHNA MEDICAL STORE',
-  storeTagline: 'Shop No. CP-1, LGF-22, Jeevan Plaza',
-  storeAddress: 'Vipul Khand-2, Gomti Nagar, Lucknow - 226010',
-  storePhone: 'Phone: +91 9559953132',
-  storeEmail: 'Email: krishnamedicalstoregtl@gmail.com',
-  gstin: '09FICPP4622N1ZR',
-  drugLicense1: 'UP32200005490',
-  drugLicense2: 'UP32210005485',
+const getTodayIST = () => {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const dd = String(ist.getUTCDate()).padStart(2, '0');
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = ist.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
+
+const getDefaultForm = (settings = null) => ({
+  storeName: settings?.storeName || 'KRISHNA MEDICAL STORE',
+  storeTagline: settings?.storeTagline || 'Shop No. CP-1, LGF-22, Jeevan Plaza',
+  storeAddress: settings?.storeAddress || 'Vipul Khand-2, Gomti Nagar, Lucknow - 226010',
+  storePhone: settings?.storePhone || 'Phone: +91 9559953132',
+  storeEmail: settings?.storeEmail || 'Email: krishnamedicalstoregtl@gmail.com',
+  gstin: settings?.gstin || '09FICPP4622N1ZR',
+  drugLicense1: settings?.drugLicense1 || 'UP32200005490',
+  drugLicense2: settings?.drugLicense2 || 'UP32210005485',
+  signatoryName: settings?.signatoryName || 'Anubhav Shukla',
+  upiId: settings?.upiId || '',
+  jurisdictionCity: settings?.jurisdictionCity || 'Lucknow',
+  termsLine1: settings?.termsLine1 || 'Goods once sold will not be taken back.',
+  termsLine2: settings?.termsLine2 || 'We believe in quality and best service.',
+  invoiceThemeColor: settings?.invoiceThemeColor || '#60dde5',
   billNo: '',
-  billDate: (() => {
-    const now = new Date();
-    const dd = String(now.getDate()).padStart(2, '0');
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const yyyy = now.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  })(),
+  billDate: getTodayIST(),
   patientName: '',
   patientAddress: '',
   patientMobile: '',
   doctorName: '',
   prescription: '',
-  footerNote: ''
+  footerNote: '',
+  paymentMode: 'Cash',
+  paymentStatus: 'Paid',
+  paidAmount: ''
 });
 
 const blankItem = () => ({
+  medicineId: '',
   productName: '',
   packing: '',
   batchNo: '',
   exp: '',
+  hsn: '',
+  scheduleType: 'OTC',
+  gstRate: '',
   quantity: '',
   mrp: '',
   discount: '',
@@ -43,51 +59,53 @@ const blankItem = () => ({
   stock: null
 });
 
-function unitsPerPack(packing) {
-  const text = String(packing || '').trim();
-  if (!text) return 1;
-
-  const parts = text
-    .split(/[^0-9.]+/)
-    .map((part) => Number(part))
-    .filter((n) => Number.isFinite(n) && n > 0);
-
-  if (!parts.length) return 1;
-  return parts.reduce((acc, value) => acc * value, 1);
-}
-
-function computeAmount(item) {
-  const qty = Number(item.quantity) || 0;
-  const mrp = Number(item.mrp) || 0;
-  const discount = Number(item.discount) || 0;
-  const packUnits = unitsPerPack(item.packing);
-
-  const hasRate = qty > 0 && mrp > 0;
-  if (!hasRate) return item.manual ? item.amount : '';
-
-  const amount = (qty / packUnits) * mrp * (1 - discount / 100);
-  return amount ? amount.toFixed(2) : '';
-}
-
 function Dashboard() {
   const navigate = useNavigate();
   const toast = useToast();
   const { dark, toggle: toggleDark } = useDarkMode();
+  const [storeSettings, setStoreSettings] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+
   const [form, setForm] = useState(() => {
     const saved = sessionStorage.getItem('invoice_form');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        return { ...getDefaultForm(), ...JSON.parse(saved) };
+      } catch (_e) {}
     }
     return getDefaultForm();
   });
+
   const [items, setItems] = useState(() => {
     const saved = sessionStorage.getItem('invoice_items');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      } catch (_e) {}
     }
-    const base = Array.from({ length: 5 }, () => blankItem());
-    return base;
+    return Array.from({ length: 5 }, () => blankItem());
   });
+
+  const [generating, setGenerating] = useState(false);
+  const [printFormat, setPrintFormat] = useState('a4');
+  const [storePanelOpen, setStorePanelOpen] = useState(false);
+  const [showLivePreview, setShowLivePreview] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [barcodeQuery, setBarcodeQuery] = useState('');
+  const [suggestions, setSuggestions] = useState({});
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState({});
+  const [patientSuggestions, setPatientSuggestions] = useState([]);
+  const [showPatientDropdown, setShowPatientDropdown] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState(null);
+  const [pdfBlob, setPdfBlob] = useState(null);
+  const [showPdfPopup, setShowPdfPopup] = useState(false);
+  const [showConfirmGenerate, setShowConfirmGenerate] = useState(false);
+  const [lastBillSnapshot, setLastBillSnapshot] = useState(null);
+
+  const medSearchTimers = useRef({});
+  const patSearchTimer = useRef(null);
+  const barcodeInputRef = useRef(null);
 
   useEffect(() => {
     sessionStorage.setItem('invoice_form', JSON.stringify(form));
@@ -96,82 +114,170 @@ function Dashboard() {
   useEffect(() => {
     sessionStorage.setItem('invoice_items', JSON.stringify(items));
   }, [items]);
-  const [userName, setUserName] = useState('Administrator');
-  const [generating, setGenerating] = useState(false);
-  const [storePanelOpen, setStorePanelOpen] = useState(false);
-  const [suggestions, setSuggestions] = useState({});
-  const [pdfUrl, setPdfUrl] = useState(null);
-  const [pdfBlob, setPdfBlob] = useState(null);
-  const [showPdfPopup, setShowPdfPopup] = useState(false);
-  const [generatedBillNo, setGeneratedBillNo] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    };
+  }, [pdfUrl]);
+
+  const clearPdfPreview = () => {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    setPdfUrl(null);
+    setPdfBlob(null);
+    setShowPdfPopup(false);
+  };
 
   const fetchNextBillNo = async () => {
     try {
       const res = await fetch(`${API_BASE}/api/next-bill-number`, { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        setForm(prev => ({ ...prev, billNo: data.nextBillNo }));
+        setForm((prev) => ({ ...prev, billNo: data.nextBillNo }));
       }
-    } catch(e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   useEffect(() => {
+    async function initBilling() {
+      try {
+        const [authRes, settingsRes] = await Promise.all([
+          fetch(`${API_BASE}/auth/me`, { credentials: 'include' }),
+          fetch(`${API_BASE}/api/settings`, { credentials: 'include' })
+        ]);
+        if (authRes.status === 401) {
+          navigate('/login', { replace: true });
+          return;
+        }
+        if (authRes.ok) {
+          const authData = await authRes.json();
+          setCurrentUser(authData.user || null);
+        }
+        if (settingsRes.ok) {
+          const settings = await settingsRes.json();
+          setStoreSettings(settings);
+          setForm((prev) => ({
+            ...prev,
+            storeName: prev.storeName || settings.storeName,
+            storeTagline: prev.storeTagline || settings.storeTagline,
+            storeAddress: prev.storeAddress || settings.storeAddress,
+            storePhone: prev.storePhone || settings.storePhone,
+            storeEmail: prev.storeEmail || settings.storeEmail,
+            gstin: prev.gstin || settings.gstin,
+            drugLicense1: prev.drugLicense1 || settings.drugLicense1,
+            drugLicense2: prev.drugLicense2 || settings.drugLicense2,
+            signatoryName: settings.signatoryName || prev.signatoryName,
+            upiId: settings.upiId || prev.upiId,
+            jurisdictionCity: settings.jurisdictionCity || prev.jurisdictionCity,
+            termsLine1: settings.termsLine1 || prev.termsLine1,
+            termsLine2: settings.termsLine2 || prev.termsLine2,
+            invoiceThemeColor: settings.invoiceThemeColor || prev.invoiceThemeColor
+          }));
+        }
+      } catch (_err) {
+        navigate('/login', { replace: true });
+      }
+    }
+    initBilling();
+
     const saved = sessionStorage.getItem('invoice_form');
     let hasSavedBillNo = false;
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (parsed.billNo) hasSavedBillNo = true;
-      } catch (e) {}
+      } catch (_e) {}
     }
     if (!hasSavedBillNo) {
       fetchNextBillNo();
     }
-  }, []);
-
-  useEffect(() => {
-    async function loadUser() {
-      try {
-        const res = await fetch(`${API_BASE}/auth/me`, {
-          credentials: 'include'
-        });
-        if (res.status === 401) {
-          navigate('/login', { replace: true });
-          return;
-        }
-        if (!res.ok) throw new Error('Unable to load user');
-        const data = await res.json();
-        if (data.user?.name) setUserName(data.user.name);
-      } catch (err) {
-        navigate('/login', { replace: true });
-      }
-    }
-    loadUser();
   }, [navigate]);
 
   useEffect(() => {
     const original = document.body.style.overflow;
-    if (storePanelOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = original || 'auto';
-    }
+    document.body.style.overflow = storePanelOpen ? 'hidden' : original || 'auto';
     return () => {
       document.body.style.overflow = original || 'auto';
     };
   }, [storePanelOpen]);
 
-  const total = useMemo(
-    () =>
-      items.reduce(
-        (sum, item) => sum + (Number(computeAmount(item) || item.amount) || 0),
-        0
-      ),
+  const activeItems = useMemo(
+    () => items.filter((i) => i.productName && i.productName.trim() !== ''),
     [items]
   );
 
+  const summary = useMemo(() => {
+    let grossTotal = 0;
+    let netTotal = 0;
+    let gstTotal = 0;
+    for (const item of activeItems) {
+      const qty = Number(item.quantity) || 0;
+      const mrp = Number(item.mrp) || 0;
+      const disc = Math.min(100, Math.max(0, Number(item.discount) || 0));
+      const net = Number(computeAmount(item) || item.amount) || 0;
+      const gross = qty > 0 && mrp > 0 ? net / Math.max(0.0001, 1 - disc / 100) : net;
+      const gstRate = Number(item.gstRate) || 0;
+      const gst = gstRate > 0 ? (net * gstRate) / (100 + gstRate) : 0;
+      grossTotal += gross;
+      netTotal += net;
+      gstTotal += gst;
+    }
+    return {
+      grossTotal,
+      discountTotal: Math.max(0, grossTotal - netTotal),
+      gstTotal,
+      netTotal
+    };
+  }, [activeItems]);
+
   const updateForm = (field, value) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'paymentMode' && value === 'Credit' && prev.paymentStatus === 'Paid') {
+        next.paymentStatus = 'Pending';
+      } else if (field === 'paymentMode' && value !== 'Credit' && prev.paymentStatus === 'Pending') {
+        next.paymentStatus = 'Paid';
+      }
+      return next;
+    });
+  };
+
+  const handlePatientQuery = (field, value) => {
+    updateForm(field, value);
+    if (patSearchTimer.current) clearTimeout(patSearchTimer.current);
+
+    if (value.trim().length < 2) {
+      setPatientSuggestions([]);
+      setShowPatientDropdown(false);
+      return;
+    }
+
+    patSearchTimer.current = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/patients/search?q=${encodeURIComponent(value.trim())}`,
+          { credentials: 'include' }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          setPatientSuggestions(data);
+          setShowPatientDropdown(data.length > 0);
+        }
+      } catch (_e) {}
+    }, 200);
+  };
+
+  const selectPatient = (patient) => {
+    setForm((prev) => ({
+      ...prev,
+      patientName: patient.name || prev.patientName,
+      patientMobile: patient.phone || prev.patientMobile,
+      patientAddress: patient.address || prev.patientAddress
+    }));
+    setPatientSuggestions([]);
+    setShowPatientDropdown(false);
   };
 
   const updateItem = (index, field, value) => {
@@ -192,9 +298,9 @@ function Dashboard() {
         if (['packing', 'quantity', 'mrp', 'discount'].includes(field)) {
           next.amount = computeAmount(next);
         }
-        // If the user manually changes the productName, un-link the stock to prevent stale data
         if (field === 'productName' && value !== item.productName) {
           next.stock = null;
+          next.medicineId = '';
         }
         return next;
       })
@@ -208,41 +314,127 @@ function Dashboard() {
       let mm = parseInt(v.substring(0, 2), 10);
       if (mm > 12) mm = 12;
       if (mm === 0) mm = 1;
-      let mmStr = mm.toString().padStart(2, '0');
-      if (v.length > 2) {
-        v = `${mmStr}/${v.substring(2)}`;
-      } else {
-        v = val.endsWith('/') ? `${mmStr}/` : mmStr;
-      }
+      const mmStr = mm.toString().padStart(2, '0');
+      if (v.length > 2) v = `${mmStr}/${v.substring(2)}`;
+      else v = val.endsWith('/') ? `${mmStr}/` : mmStr;
     }
     updateItem(idx, 'exp', v);
   };
 
-  const handleMedicineSearch = async (idx, query) => {
+  const handleMedicineSearch = (idx, query) => {
     updateItem(idx, 'productName', query);
+    if (medSearchTimers.current[idx]) clearTimeout(medSearchTimers.current[idx]);
+
     if (query.trim().length > 1) {
-      try {
-        const res = await fetch(`${API_BASE}/api/medicines/search?q=${query}`, { credentials: 'include' });
-        if (res.ok) {
-          const data = await res.json();
-          setSuggestions(prev => ({ ...prev, [idx]: data }));
+      medSearchTimers.current[idx] = setTimeout(async () => {
+        try {
+          const res = await fetch(
+            `${API_BASE}/api/medicines/search?q=${encodeURIComponent(query.trim())}`,
+            { credentials: 'include' }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            setSuggestions((prev) => ({ ...prev, [idx]: data }));
+            setActiveSuggestionIdx((prev) => ({ ...prev, [idx]: 0 }));
+          }
+        } catch (e) {
+          console.error('Search failed', e);
         }
-      } catch (e) {
-        console.error("Search failed", e);
-      }
+      }, 160);
     } else {
-      setSuggestions(prev => ({ ...prev, [idx]: [] }));
+      setSuggestions((prev) => ({ ...prev, [idx]: [] }));
     }
   };
 
-  const selectMedicine = (idx, med) => {
-    updateItem(idx, 'productName', med.name);
-    updateItem(idx, 'mrp', med.price);
-    updateItem(idx, 'packing', med.packing || '10 T'); 
-    updateItem(idx, 'batchNo', med.batchNo || 'B-01');
-    updateItem(idx, 'exp', med.exp || '12/26');
-    updateItem(idx, 'stock', med.stock || 0);
-    setSuggestions(prev => ({ ...prev, [idx]: [] }));
+  const selectMedicine = (idx, med, defaultQty = '') => {
+    if (getExpiryClass(med.exp) === 'expiry-expired') {
+      if (storeSettings?.blockExpiredBilling) {
+        toast.error(`${med.name} (Batch ${med.batchNo}) is expired (${med.exp}) and blocked by store settings.`);
+        return;
+      }
+      toast.warning(`Warning: ${med.name} (Batch ${med.batchNo}) expired on ${med.exp}!`);
+    }
+
+    setItems((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const next = {
+          ...item,
+          medicineId: med._id || '',
+          productName: med.name,
+          mrp: med.price ?? '',
+          packing: med.packing || '10 T',
+          batchNo: med.batchNo || 'NA',
+          exp: med.exp || '12/26',
+          hsn: med.hsn || '',
+          scheduleType: med.scheduleType || 'OTC',
+          gstRate: med.gstRate ?? '',
+          quantity: defaultQty !== '' ? defaultQty : item.quantity,
+          stock: typeof med.stock === 'number' ? med.stock : null,
+          manual: false
+        };
+        next.amount = computeAmount(next);
+        return next;
+      })
+    );
+    setSuggestions((prev) => ({ ...prev, [idx]: [] }));
+  };
+
+  const handleBarcodeScanSubmit = async (e) => {
+    e.preventDefault();
+    const code = barcodeQuery.trim();
+    if (!code) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/medicines/search?q=${encodeURIComponent(code)}`, {
+        credentials: 'include'
+      });
+      if (!res.ok) return;
+      const list = await res.json();
+      if (!list.length) {
+        toast.warning(`No medicine found for "${code}"`);
+        return;
+      }
+      const med = list[0];
+      // If same medicineId already exists in table, increment qty; else fill first empty row or append
+      const existingIdx = items.findIndex((it) => it.medicineId && it.medicineId === med._id);
+      if (existingIdx !== -1) {
+        const nextQty = (Number(items[existingIdx].quantity) || 0) + 1;
+        updateItem(existingIdx, 'quantity', String(nextQty));
+        toast.success(`+1 ${med.name} (Qty: ${nextQty})`);
+      } else {
+        const emptyIdx = items.findIndex((it) => !it.productName || !it.productName.trim());
+        if (emptyIdx !== -1) {
+          selectMedicine(emptyIdx, med, '1');
+        } else {
+          setItems((prev) => [
+            ...prev,
+            {
+              ...blankItem(),
+              medicineId: med._id || '',
+              productName: med.name,
+              mrp: med.price ?? '',
+              packing: med.packing || '10 T',
+              batchNo: med.batchNo || 'NA',
+              exp: med.exp || '12/26',
+              hsn: med.hsn || '',
+              gstRate: med.gstRate ?? '',
+              quantity: '1',
+              stock: typeof med.stock === 'number' ? med.stock : null,
+              amount: computeAmount({
+                quantity: 1,
+                mrp: med.price,
+                packing: med.packing || '10 T',
+                discount: 0
+              })
+            }
+          ]);
+        }
+        toast.success(`Added ${med.name} (${med.batchNo})`);
+      }
+      setBarcodeQuery('');
+    } catch (_e) {
+      toast.error('Barcode lookup failed');
+    }
   };
 
   const addRow = () => setItems((prev) => [...prev, blankItem()]);
@@ -254,44 +446,67 @@ function Dashboard() {
     });
   };
 
-  const handleLogout = async () => {
-    try {
-      await fetch(`${API_BASE}/auth/logout`, {
-        method: 'POST',
-        credentials: 'include'
-      });
-    } catch (e) {
-      // ignore
-    }
-    navigate('/login', { replace: true });
-  };
-
-  const handleGenerate = async () => {
+  const validateBeforeGenerate = () => {
     if (!form.billNo || !form.billNo.trim()) {
-      toast.warning('Bill No is required to generate PDF. Please enter it above.');
-      return;
+      toast.warning('Bill No is required to generate PDF.');
+      return false;
     }
-    // Check for negative stock — block billing entirely
-    const overStockItems = items.filter(item => {
-      if (!item.productName || item.productName.trim() === '') return false;
+
+    if (activeItems.length === 0) {
+      toast.warning('Please add at least one medicine before generating the bill.');
+      return false;
+    }
+
+    const overStockItems = activeItems.filter((item) => {
       const qty = Number(item.quantity) || 0;
       if (qty <= 0) return false;
-      // If stock info is available, check it
-      if (typeof item.stock === 'number' && !isNaN(item.stock)) {
+      if (typeof item.stock === 'number' && !Number.isNaN(item.stock)) {
         return qty > item.stock;
       }
       return false;
     });
+
     if (overStockItems.length > 0) {
-      toast.error(`Stock insufficient for: ${overStockItems.map(i => `${i.productName} (Available: ${i.stock}, Requested: ${i.quantity})`).join(', ')}`);
-      return;
+      toast.error(
+        `Stock insufficient for: ${overStockItems
+          .map((i) => `${i.productName} (Available: ${i.stock}, Requested: ${i.quantity})`)
+          .join(', ')}`
+      );
+      return false;
     }
+
+    return true;
+  };
+
+  const requestGenerate = () => {
+    if (!validateBeforeGenerate()) return;
+    setShowConfirmGenerate(true);
+  };
+
+  const handleGenerate = async () => {
+    if (!validateBeforeGenerate()) return;
+    setShowConfirmGenerate(false);
+
     setGenerating(true);
+    const snapshotForShare = {
+      storeName: form.storeName,
+      billNo: form.billNo,
+      billDate: form.billDate,
+      patientName: form.patientName || 'Walk-in',
+      patientMobile: form.patientMobile,
+      paymentMode: form.paymentMode,
+      paymentStatus: form.paymentStatus,
+      upiId: form.upiId || storeSettings?.upiId,
+      grandTotal: summary.netTotal.toFixed(2),
+      items: activeItems.map((i) => ({ ...i, amount: computeAmount(i) || i.amount }))
+    };
+
     try {
       const payload = {
         ...form,
-        grandTotal: total.toFixed(2),
-        items: items.map(({ manual, ...rest }) => rest)
+        format: printFormat,
+        grandTotal: summary.netTotal.toFixed(2),
+        items: activeItems.map(({ manual, ...rest }) => rest)
       };
 
       const res = await fetch(`${API_BASE}/api/generate-pdf`, {
@@ -307,23 +522,23 @@ function Dashboard() {
       }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        toast.error(err.error || 'PDF generation failed');
         throw new Error(err.error || 'PDF generation failed');
       }
 
       const blob = await res.blob();
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
       setPdfUrl(url);
-      setGeneratedBillNo(form.billNo);
+      setLastBillSnapshot(snapshotForShare);
 
-      // Auto-reset form state in background
-      setForm(getDefaultForm());
+      setForm(getDefaultForm(storeSettings));
       setItems(Array.from({ length: 5 }, () => blankItem()));
       sessionStorage.removeItem('invoice_form');
       sessionStorage.removeItem('invoice_items');
       fetchNextBillNo();
 
+      toast.success(`Invoice ${snapshotForShare.billNo} saved & generated!`);
       setShowPdfPopup(true);
     } catch (err) {
       toast.error(err.message);
@@ -332,17 +547,88 @@ function Dashboard() {
     }
   };
 
+  const handleReset = (force = false) => {
+    if (!force && !window.confirm('Reset all fields?')) return;
+    toast.info('Form reset successfully');
+    setForm(getDefaultForm(storeSettings));
+    setItems(Array.from({ length: 5 }, () => blankItem()));
+    clearPdfPreview();
+    sessionStorage.removeItem('invoice_form');
+    sessionStorage.removeItem('invoice_items');
+    fetchNextBillNo();
+  };
+
+  // Global Keyboard-First POS Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (!generating && !showPdfPopup && !showConfirmGenerate) requestGenerate();
+        return;
+      }
+      if (e.key === 'F2') {
+        e.preventDefault();
+        const emptyIdx = items.findIndex((it) => !it.productName || !it.productName.trim());
+        const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
+        document.getElementById(`prod-${targetIdx}`)?.focus();
+        return;
+      }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        addRow();
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleReset(false);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setStorePanelOpen(false);
+        setShowPdfPopup(false);
+        setShowConfirmGenerate(false);
+        setCmdOpen(false);
+        setSuggestions({});
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const handleInputKeyDown = (e, field, idx) => {
-    if (field === 'productName' && suggestions[idx] && suggestions[idx].length > 0) {
+    const list = suggestions[idx] || [];
+    if (field === 'productName' && list.length > 0) {
+      const currentActive = activeSuggestionIdx[idx] || 0;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveSuggestionIdx((prev) => ({ ...prev, [idx]: (currentActive + 1) % list.length }));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveSuggestionIdx((prev) => ({
+          ...prev,
+          [idx]: (currentActive - 1 + list.length) % list.length
+        }));
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSuggestions((prev) => ({ ...prev, [idx]: [] }));
+        return;
+      }
       if (e.key === 'Tab' || e.key === 'Enter') {
         e.preventDefault();
-        selectMedicine(idx, suggestions[idx][0]);
-        setTimeout(() => document.getElementById(`pack-${idx}`)?.focus(), 50);
+        selectMedicine(idx, list[currentActive] || list[0]);
+        setTimeout(() => document.getElementById(`qty-${idx}`)?.focus(), 40);
         return;
       }
     }
-    
-    // Rapid Keyboard Traversal Script
+
     if (e.key === 'Enter') {
       e.preventDefault();
       let nextId = '';
@@ -353,445 +639,716 @@ function Dashboard() {
       else if (field === 'quantity') nextId = `mrp-${idx}`;
       else if (field === 'mrp') nextId = `disc-${idx}`;
       else if (field === 'discount') {
-         if (idx === items.length - 1) {
-           addRow();
-           setTimeout(() => document.getElementById(`prod-${idx + 1}`)?.focus(), 50);
-           return;
-         } else {
-           nextId = `prod-${idx + 1}`;
-         }
+        if (idx === items.length - 1) {
+          addRow();
+          setTimeout(() => document.getElementById(`prod-${idx + 1}`)?.focus(), 40);
+          return;
+        }
+        nextId = `prod-${idx + 1}`;
       }
-      setTimeout(() => document.getElementById(nextId)?.focus(), 50);
+      setTimeout(() => document.getElementById(nextId)?.focus(), 40);
     }
-  };
-
-  const handleReset = (force = false) => {
-    if (!force && !window.confirm('Reset all fields?')) return;
-    toast.info('Form reset successfully');
-    setForm(getDefaultForm());
-    setItems(Array.from({ length: 5 }, () => blankItem()));
-    setPdfUrl(null);
-    setPdfBlob(null);
-    setShowPdfPopup(false);
-    sessionStorage.removeItem('invoice_form');
-    sessionStorage.removeItem('invoice_items');
-    fetchNextBillNo();
   };
 
   return (
     <div>
       <header className="toolbar">
-        <div className="toolbar-right" style={{ width: '100%', justifyContent: 'space-between', display: 'flex', gap: '10px' }}>
-          <button 
-            className="btn btn-store" 
+        <div className="toolbar-right" style={{ width: '100%', justifyContent: 'space-between', display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            className="btn btn-sm btn-store"
             onClick={() => navigate('/')}
-            style={{ flex: 1, padding: '12px', fontSize: '18px', fontWeight: '800', height: 'auto' }}
+            style={{ fontWeight: 700 }}
           >
-            Dashboard
+            ← Dashboard
           </button>
-          <button 
-            className="btn btn-store" 
-            onClick={() => setStorePanelOpen(true)}
-            style={{ flex: 1, padding: '12px', fontSize: '18px', fontWeight: '800', height: 'auto' }}
-          >
-            Details
-          </button>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <button
+              className="btn btn-sm btn-muted"
+              onClick={() => setCmdOpen(true)}
+              title="Command Palette (Cmd+K)"
+            >
+              ⌘K <span className="hide-mobile" style={{ marginLeft: '4px' }}>Jump</span>
+            </button>
+            <button
+              className={`btn btn-sm ${showLivePreview ? 'btn-primary' : 'btn-muted'}`}
+              onClick={() => setShowLivePreview((v) => !v)}
+            >
+              👁️ <span className="hide-mobile" style={{ marginLeft: '4px' }}>Live</span> Preview
+            </button>
+            <button
+              className="btn btn-sm btn-store"
+              onClick={() => setStorePanelOpen(true)}
+            >
+              Store <span className="hide-mobile" style={{ marginLeft: '4px' }}>Details</span>
+            </button>
+            {currentUser && (
+              <span className="role-pill hide-mobile">{currentUser.role === 'owner' ? '👑 Owner' : '👤 Staff'}</span>
+            )}
+            <button
+              className={`dark-mode-toggle ${dark ? 'active' : ''}`}
+              onClick={toggleDark}
+              title={dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              <span className="toggle-knob">{dark ? '🌙' : '☀️'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="container">
-        {storePanelOpen && <div className="panel-overlay" onClick={() => setStorePanelOpen(false)}></div>}
-        <aside className={`store-panel ${storePanelOpen ? 'open' : ''}`}>
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Store &amp; Bill</p>
-              <h3>Store &amp; Bill Details</h3>
+      <main className={`container ${showLivePreview ? 'billing-split-wrap' : ''}`}>
+        <div className="billing-main-col">
+          {storePanelOpen && <div className="panel-overlay" onClick={() => setStorePanelOpen(false)}></div>}
+          <aside className={`store-panel ${storePanelOpen ? 'open' : ''}`}>
+            <div className="panel-header">
+              <div>
+                <p className="eyebrow">Store &amp; Bill</p>
+                <h3>Store &amp; Bill Details</h3>
+              </div>
+              <button className="btn btn-muted" onClick={() => setStorePanelOpen(false)}>
+                Back
+              </button>
             </div>
-            <button className="btn btn-muted" onClick={() => setStorePanelOpen(false)}>
-              Back
-            </button>
-          </div>
-          <div className="panel-body">
-            <label>
-              Store Name
+            <div className="panel-body">
+              <label>
+                Store Name
+                <input value={form.storeName} onChange={(e) => updateForm('storeName', e.target.value)} />
+              </label>
+              <label>
+                GSTIN
+                <input value={form.gstin} onChange={(e) => updateForm('gstin', e.target.value)} />
+              </label>
+              <label>
+                Bill No
+                <input
+                  value={form.billNo}
+                  placeholder="KMS00226"
+                  onChange={(e) => updateForm('billNo', e.target.value)}
+                />
+              </label>
+              <label>
+                Tagline
+                <input value={form.storeTagline} onChange={(e) => updateForm('storeTagline', e.target.value)} />
+              </label>
+              <label>
+                Address
+                <input value={form.storeAddress} onChange={(e) => updateForm('storeAddress', e.target.value)} />
+              </label>
+              <label>
+                Store Phone
+                <input value={form.storePhone} onChange={(e) => updateForm('storePhone', e.target.value)} />
+              </label>
+              <label>
+                Store Email
+                <input value={form.storeEmail} onChange={(e) => updateForm('storeEmail', e.target.value)} />
+              </label>
+              <label>
+                Drug License 1
+                <input value={form.drugLicense1} onChange={(e) => updateForm('drugLicense1', e.target.value)} />
+              </label>
+              <label>
+                Drug License 2
+                <input value={form.drugLicense2} onChange={(e) => updateForm('drugLicense2', e.target.value)} />
+              </label>
+              <label>
+                Signatory Name
+                <input value={form.signatoryName || ''} onChange={(e) => updateForm('signatoryName', e.target.value)} />
+              </label>
+              <label>
+                Footer Note (Optional)
+                <input
+                  value={form.footerNote || ''}
+                  placeholder="Special note on bill bottom"
+                  onChange={(e) => updateForm('footerNote', e.target.value)}
+                />
+              </label>
+            </div>
+          </aside>
+
+          {/* Shortcut & Barcode Quick-Scan Bar */}
+          <section className="card chip-bar">
+            <div>
+              <div className="chip-title">Store</div>
+              <div className="chip-value">{form.storeName || 'Tap to set store details'}</div>
+              <div className="shortcut-bar">
+                <span><kbd>F2</kbd> Medicine</span>
+                <span><kbd>F4</kbd> +Row</span>
+                <span><kbd>⌘/Ctrl+Enter</kbd> PDF</span>
+                <span><kbd>⌘K</kbd> Jump</span>
+              </div>
+            </div>
+            <form onSubmit={handleBarcodeScanSubmit} style={{ display: 'flex', gap: '8px', alignItems: 'center', flex: '1 1 240px', maxWidth: '340px' }}>
               <input
-                value={form.storeName}
-                onChange={(e) => updateForm('storeName', e.target.value)}
+                ref={barcodeInputRef}
+                type="text"
+                value={barcodeQuery}
+                onChange={(e) => setBarcodeQuery(e.target.value)}
+                placeholder="📷 Scan barcode / quick-add..."
+                style={{ height: '40px' }}
               />
-            </label>
-            <label>
-              GSTIN
-              <input
-                value={form.gstin}
-                onChange={(e) => updateForm('gstin', e.target.value)}
-              />
-            </label>
-            <label>
-              Bill No
+              <button type="submit" className="btn btn-sm btn-primary" style={{ height: '40px' }}>
+                Add
+              </button>
+            </form>
+            <div className="chip-input">
+              <div className="chip-title">Bill No</div>
               <input
                 value={form.billNo}
-                placeholder="KMS00226"
+                placeholder="Enter Bill No"
                 onChange={(e) => updateForm('billNo', e.target.value)}
               />
-            </label>
-            <label>
-              Tagline
-              <input
-                value={form.storeTagline}
-                onChange={(e) => updateForm('storeTagline', e.target.value)}
-              />
-            </label>
-            <label>
-              Address
-              <input
-                value={form.storeAddress}
-                onChange={(e) => updateForm('storeAddress', e.target.value)}
-              />
-            </label>
-            <label>
-              Store Phone
-              <input
-                value={form.storePhone}
-                onChange={(e) => updateForm('storePhone', e.target.value)}
-              />
-            </label>
-            <label>
-              Store Email
-              <input
-                value={form.storeEmail}
-                onChange={(e) => updateForm('storeEmail', e.target.value)}
-              />
-            </label>
-            <label>
-              Drug License 1
-              <input
-                value={form.drugLicense1}
-                onChange={(e) => updateForm('drugLicense1', e.target.value)}
-              />
-            </label>
-            <label>
-              Drug License 2
-              <input
-                value={form.drugLicense2}
-                onChange={(e) => updateForm('drugLicense2', e.target.value)}
-              />
-            </label>
-          </div>
-        </aside>
-
-        <section className="card chip-bar">
-          <div>
-            <div className="chip-title">Store</div>
-            <div className="chip-value">{form.storeName || 'Tap to set store details'}</div>
-          </div>
-          <div className="chip-input">
-            <div className="chip-title">Bill No</div>
-            <input
-              value={form.billNo}
-              placeholder="Enter Bill No"
-              onChange={(e) => updateForm('billNo', e.target.value)}
-            />
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="section-head">
-            <div>
-              <p className="eyebrow">Patient</p>
-              <h2>Patient Details</h2>
             </div>
-          </div>
-          <div className="grid grid-3 patient-grid">
-            <label>
-              Patient Name
-              <input
-                value={form.patientName}
-                onChange={(e) => updateForm('patientName', e.target.value)}
-                placeholder="Full name"
-              />
-            </label>
-            <label>
-              Patient Mobile
-              <input
-                value={form.patientMobile}
-                onChange={(e) => updateForm('patientMobile', e.target.value)}
-                placeholder="10 digit mobile"
-              />
-            </label>
-            <label>
-              Doctor Name
-              <input
-                value={form.doctorName}
-                onChange={(e) => updateForm('doctorName', e.target.value)}
-                placeholder="Dr. Name"
-              />
-            </label>
-            <label className="span-2">
-              Patient Address
-              <input
-                value={form.patientAddress}
-                onChange={(e) => updateForm('patientAddress', e.target.value)}
-                placeholder="Street, City"
-              />
-            </label>
-            <label>
-              Bill Date
-              <input
-                value={form.billDate}
-                placeholder="DD/MM/YYYY"
-                onChange={(e) => updateForm('billDate', e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="grid grid-1 prescription-wrap">
-            <label>
-              Dawa / Prescription
-              <textarea
-                rows="3"
-                value={form.prescription}
-                placeholder="e.g. Dolo 650 - 1-0-1 for 3 days"
-                onChange={(e) => updateForm('prescription', e.target.value)}
-              ></textarea>
-            </label>
-          </div>
-        </section>
+          </section>
 
-        <section className="card">
-          <div className="line-items-head">
-            <div>
-              <p className="eyebrow">Medicines</p>
-              <h2>Dispensed Medicines</h2>
+          <section className="card">
+            <div className="section-head">
+              <div>
+                <p className="eyebrow">Patient &amp; Payment</p>
+                <h2>Patient Details</h2>
+              </div>
             </div>
-            <div className="actions">
-              {pdfUrl ? (
-                <>
-                  <button className="btn btn-primary" onClick={() => setShowPdfPopup(true)}>
-                    Show Document
-                  </button>
-                  <button className="btn btn-muted" onClick={() => handleReset(true)}>
-                    New Bill
-                  </button>
-                </>
+            <div className="grid grid-3 patient-grid">
+              <label style={{ position: 'relative' }}>
+                Patient Name (Type to search existing)
+                <input
+                  value={form.patientName}
+                  autoComplete="off"
+                  onChange={(e) => handlePatientQuery('patientName', e.target.value)}
+                  onBlur={() => setTimeout(() => setShowPatientDropdown(false), 180)}
+                  placeholder="Full name (or leave blank for Walk-in)"
+                />
+                {showPatientDropdown && patientSuggestions.length > 0 && (
+                  <div className="autocomplete-dropdown">
+                    {patientSuggestions.map((p) => (
+                      <div key={p._id} className="autocomplete-item" onMouseDown={() => selectPatient(p)}>
+                        <strong>{p.name}</strong>
+                        <span className="autocomplete-meta">
+                          {p.phone || 'No mobile'} {p.address ? `• ${p.address}` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </label>
+              <label>
+                Patient Mobile
+                <input
+                  value={form.patientMobile}
+                  autoComplete="off"
+                  onChange={(e) => handlePatientQuery('patientMobile', e.target.value)}
+                  placeholder="10 digit mobile"
+                />
+              </label>
+              <label>
+                Doctor Name
+                <input
+                  value={form.doctorName}
+                  onChange={(e) => updateForm('doctorName', e.target.value)}
+                  placeholder="Dr. Name"
+                />
+              </label>
+              <label className="span-2">
+                Patient Address
+                <input
+                  value={form.patientAddress}
+                  onChange={(e) => updateForm('patientAddress', e.target.value)}
+                  placeholder="Street, City"
+                />
+              </label>
+              <label>
+                Bill Date
+                <input
+                  value={form.billDate}
+                  placeholder="DD/MM/YYYY"
+                  onChange={(e) => updateForm('billDate', e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-3" style={{ marginTop: '14px' }}>
+              <label>
+                Payment Mode
+                <select
+                  className="styled-select"
+                  value={form.paymentMode || 'Cash'}
+                  onChange={(e) => updateForm('paymentMode', e.target.value)}
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Card">Card</option>
+                  <option value="Credit">Credit (Udhaar)</option>
+                </select>
+              </label>
+              <label>
+                Payment Status
+                <select
+                  className="styled-select"
+                  value={form.paymentStatus || 'Paid'}
+                  onChange={(e) => updateForm('paymentStatus', e.target.value)}
+                >
+                  <option value="Paid">Paid</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Partial">Partial</option>
+                </select>
+              </label>
+              {form.paymentStatus === 'Partial' ? (
+                <label>
+                  Amount Paid Now (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={form.paidAmount || ''}
+                    onChange={(e) => updateForm('paidAmount', e.target.value)}
+                    placeholder="Paid amount"
+                  />
+                </label>
               ) : (
-                <>
-                  <button className="btn" onClick={addRow}>
-                    + Add Row
-                  </button>
-                  <button className="btn btn-muted" onClick={handleReset}>
-                    Reset
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    id="generateBtn"
-                    onClick={handleGenerate}
-                    disabled={generating}
+                <label>
+                  Print Paper Size
+                  <select
+                    className="styled-select"
+                    value={printFormat}
+                    onChange={(e) => setPrintFormat(e.target.value)}
                   >
-                    {generating ? 'Generating...' : 'Generate PDF'}
-                  </button>
-                </>
+                    <option value="a4">A4 Full Invoice</option>
+                    <option value="thermal">80mm Thermal Receipt</option>
+                  </select>
+                </label>
               )}
             </div>
-          </div>
 
-          <div className="table-wrap" style={{ overflow: 'visible', paddingBottom: '120px' }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Sno</th>
-                  <th>Medicine Name</th>
-                  <th>Packing</th>
-                  <th>Batch No</th>
-                  <th>Exp</th>
-                  <th>Quantity</th>
-                  <th>M.R.P.</th>
-                  <th>Disc%</th>
-                  <th>Amount</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="itemsBody">
-                {items.map((item, idx) => (
-                  <tr key={idx}>
-                    <td className="center row-no" data-label="Sno">
-                      {idx + 1}
-                    </td>
-                    <td data-label="Product Name" style={{ position: 'relative' }}>
-                      <input
-                        id={`prod-${idx}`}
-                        name="productName"
-                        autoComplete="off"
-                        value={item.productName}
-                        onChange={(e) => handleMedicineSearch(idx, e.target.value)}
-                        onKeyDown={(e) => handleInputKeyDown(e, 'productName', idx)}
-                      />
-                      {suggestions[idx] && suggestions[idx].length > 0 && (
-                        <div style={{
-                          position: 'absolute', top: '100%', left: 0, minWidth: '100%', zIndex: 99999,
-                          background: '#fff', border: '1px solid #20A4F3', borderRadius: '4px',
-                          maxHeight: '180px', overflowY: 'auto', boxShadow: '0 8px 16px rgba(0,0,0,0.15)'
-                        }}>
-                          {suggestions[idx].map(med => (
-                            <div key={med._id} 
-                                 style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid #f1f1f1', fontSize: '13px' }}
-                                 onClick={() => selectMedicine(idx, med)}>
-                              <strong>{med.name}</strong> - ₹{med.price}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td data-label="Packing">
-                      <input
-                        id={`pack-${idx}`}
-                        name="packing"
-                        value={item.packing}
-                        onChange={(e) =>
-                          updateItem(idx, 'packing', e.target.value)
-                        }
-                        onKeyDown={(e) => handleInputKeyDown(e, 'packing', idx)}
-                      />
-                    </td>
-                    <td data-label="Batch No.">
-                      <input
-                        id={`batch-${idx}`}
-                        name="batchNo"
-                        value={item.batchNo}
-                        onChange={(e) =>
-                          updateItem(idx, 'batchNo', e.target.value)
-                        }
-                        onKeyDown={(e) => handleInputKeyDown(e, 'batchNo', idx)}
-                      />
-                    </td>
-                    <td data-label="Exp.">
-                      <input
-                        id={`exp-${idx}`}
-                        name="exp"
-                        placeholder="MM/YY"
-                        value={item.exp}
-                        onChange={(e) => handleExpChange(idx, e.target.value)}
-                        onKeyDown={(e) => handleInputKeyDown(e, 'exp', idx)}
-                      />
-                    </td>
-                    <td data-label="Quantity" style={{ position: 'relative' }}>
-                      <input
-                        id={`qty-${idx}`}
-                        name="quantity"
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={item.quantity}
-                        onChange={(e) =>
-                          updateItem(idx, 'quantity', e.target.value)
-                        }
-                        onKeyDown={(e) => handleInputKeyDown(e, 'quantity', idx)}
-                        style={{ borderColor: typeof item.stock === 'number' && !isNaN(item.stock) && item.stock - (item.quantity || 0) < 0 ? '#ef4444' : undefined, background: typeof item.stock === 'number' && !isNaN(item.stock) && item.stock - (item.quantity || 0) < 0 ? '#fef2f2' : undefined }}
-                      />
-                      {typeof item.stock === 'number' && !isNaN(item.stock) && (
-                        <div style={{ fontSize: '11px', marginTop: '4px', color: item.stock - (item.quantity || 0) <= 0 ? '#ef4444' : '#10b981', fontWeight: 700, textAlign: 'center' }}>
-                          {item.stock - (item.quantity || 0) <= 0 ? 'Out of Stock' : `Stock: ${item.stock - (item.quantity || 0)}`}
-                        </div>
-                      )}
-                    </td>
-                    <td data-label="M.R.P.">
-                      <input
-                        id={`mrp-${idx}`}
-                        name="mrp"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={item.mrp}
-                        onChange={(e) => updateItem(idx, 'mrp', e.target.value)}
-                        onKeyDown={(e) => handleInputKeyDown(e, 'mrp', idx)}
-                      />
-                    </td>
-                    <td data-label="Disc.%" style={{ position: 'relative' }}>
-                      <input
-                        id={`disc-${idx}`}
-                        name="discount"
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={item.discount}
-                        onChange={(e) =>
-                          updateItem(idx, 'discount', e.target.value)
-                        }
-                        onKeyDown={(e) => handleInputKeyDown(e, 'discount', idx)}
-                        style={{ paddingRight: '20px' }}
-                      />
-                      {item.discount && (
-                        <span style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: '#64748b', fontSize: '13px', pointerEvents: 'none', fontWeight: 600 }}>%</span>
-                      )}
-                    </td>
-                    <td data-label="Amount">
-                      <input
-                        name="amount"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={computeAmount(item) || item.amount}
-                        onChange={(e) =>
-                          updateItem(idx, 'amount', e.target.value)
-                        }
-                      />
-                    </td>
-                    <td data-label="Action">
-                      <button
-                        className="btn btn-sm btn-danger"
-                        type="button"
-                        onClick={() => removeRow(idx)}
-                      >
-                        Remove
-                      </button>
-                    </td>
+            <div className="grid grid-1 prescription-wrap">
+              <label>
+                Dawa / Prescription
+                <textarea
+                  rows="2"
+                  value={form.prescription}
+                  placeholder="e.g. Dolo 650 - 1-0-1 for 3 days"
+                  onChange={(e) => updateForm('prescription', e.target.value)}
+                ></textarea>
+              </label>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="line-items-head">
+              <div>
+                <p className="eyebrow">Medicines</p>
+                <h2>Dispensed Medicines</h2>
+              </div>
+              <div className="actions">
+                {pdfUrl ? (
+                  <>
+                    <button className="btn btn-primary" onClick={() => setShowPdfPopup(true)}>
+                      Show Document
+                    </button>
+                    <button className="btn btn-muted" onClick={() => handleReset(true)}>
+                      New Bill
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button className="btn" onClick={addRow}>
+                      + Add Row
+                    </button>
+                    <button className="btn btn-muted" onClick={() => handleReset(false)}>
+                      Reset
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      id="generateBtn"
+                      onClick={requestGenerate}
+                      disabled={generating}
+                    >
+                      {generating ? 'Generating...' : `Generate ${printFormat === 'thermal' ? 'Thermal' : 'A4'} PDF`}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="table-wrap billing-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sno</th>
+                    <th>Medicine Name</th>
+                    <th>Packing</th>
+                    <th>Batch No</th>
+                    <th>Exp</th>
+                    <th>Quantity</th>
+                    <th>M.R.P.</th>
+                    <th>Disc%</th>
+                    <th>Amount</th>
+                    <th>Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody id="itemsBody">
+                  {items.map((item, idx) => {
+                    const expStatusClass = getExpiryClass(item.exp);
+                    const remainingStock =
+                      typeof item.stock === 'number' && !Number.isNaN(item.stock)
+                        ? item.stock - (Number(item.quantity) || 0)
+                        : null;
 
-          <div className="total-preview">
-            <span>Computed Total:</span>
-            <strong id="computedTotal">{total.toFixed(2)}</strong>
-          </div>
-        </section>
+                    return (
+                      <tr key={idx}>
+                        <td className="center row-no" data-label="Sno">
+                          {idx + 1}
+                        </td>
+                        <td data-label="Product Name" style={{ position: 'relative' }}>
+                          <input
+                            id={`prod-${idx}`}
+                            name="productName"
+                            autoComplete="off"
+                            value={item.productName}
+                            onChange={(e) => handleMedicineSearch(idx, e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'productName', idx)}
+                            onBlur={() => setTimeout(() => setSuggestions((p) => ({ ...p, [idx]: [] })), 180)}
+                          />
+                          {suggestions[idx] && suggestions[idx].length > 0 && (
+                            <div className="autocomplete-dropdown">
+                              {suggestions[idx].map((med, sIdx) => {
+                                const medExpCls = getExpiryClass(med.exp);
+                                return (
+                                  <div
+                                    key={med._id}
+                                    className={`autocomplete-item ${
+                                      (activeSuggestionIdx[idx] || 0) === sIdx ? 'active' : ''
+                                    }`}
+                                    onMouseDown={() => selectMedicine(idx, med)}
+                                  >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                                      <strong>
+                                        {med.name}{' '}
+                                        {med.fefoRecommended && <span className="fefo-pill">FEFO</span>}
+                                        {med.scheduleType && med.scheduleType !== 'OTC' && (
+                                          <span className="schedule-pill">Sch {med.scheduleType}</span>
+                                        )}
+                                      </strong>
+                                      <span>₹{med.price}</span>
+                                    </div>
+                                    <div className="autocomplete-meta">
+                                      Batch: {med.batchNo || 'NA'} • Stock: {med.stock ?? 0} •{' '}
+                                      <span className={medExpCls}>Exp: {med.exp || '-'}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {item.productName && item.scheduleType && item.scheduleType !== 'OTC' && (
+                            <div style={{ marginTop: '3px' }}>
+                              <span className="schedule-pill">Sch {item.scheduleType}</span>
+                            </div>
+                          )}
+                        </td>
+                        <td data-label="Packing">
+                          <input
+                            id={`pack-${idx}`}
+                            name="packing"
+                            value={item.packing}
+                            onChange={(e) => updateItem(idx, 'packing', e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'packing', idx)}
+                          />
+                        </td>
+                        <td data-label="Batch No.">
+                          <input
+                            id={`batch-${idx}`}
+                            name="batchNo"
+                            value={item.batchNo}
+                            onChange={(e) => updateItem(idx, 'batchNo', e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'batchNo', idx)}
+                          />
+                        </td>
+                        <td data-label="Exp.">
+                          <input
+                            id={`exp-${idx}`}
+                            name="exp"
+                            placeholder="MM/YY"
+                            value={item.exp}
+                            onChange={(e) => handleExpChange(idx, e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'exp', idx)}
+                          />
+                          {item.productName && expStatusClass === 'expiry-expired' && (
+                            <div className="inline-badge-danger">Expired!</div>
+                          )}
+                        </td>
+                        <td data-label="Quantity" style={{ position: 'relative' }}>
+                          <input
+                            id={`qty-${idx}`}
+                            name="quantity"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={item.quantity}
+                            onChange={(e) => updateItem(idx, 'quantity', e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'quantity', idx)}
+                            className={remainingStock !== null && remainingStock < 0 ? 'input-error' : ''}
+                          />
+                          {remainingStock !== null && (
+                            <div
+                              style={{
+                                fontSize: '11px',
+                                marginTop: '4px',
+                                color: remainingStock <= 0 ? '#ef4444' : '#10b981',
+                                fontWeight: 700,
+                                textAlign: 'center'
+                              }}
+                            >
+                              {remainingStock < 0
+                                ? `Short by ${Math.abs(remainingStock)}`
+                                : remainingStock === 0
+                                  ? 'Stock: 0 left'
+                                  : `Stock: ${remainingStock}`}
+                            </div>
+                          )}
+                        </td>
+                        <td data-label="M.R.P.">
+                          <input
+                            id={`mrp-${idx}`}
+                            name="mrp"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.mrp}
+                            onChange={(e) => updateItem(idx, 'mrp', e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'mrp', idx)}
+                          />
+                        </td>
+                        <td data-label="Disc.%" style={{ position: 'relative' }}>
+                          <input
+                            id={`disc-${idx}`}
+                            name="discount"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={item.discount}
+                            onChange={(e) => updateItem(idx, 'discount', e.target.value)}
+                            onKeyDown={(e) => handleInputKeyDown(e, 'discount', idx)}
+                            style={{ paddingRight: '20px' }}
+                          />
+                          {item.discount && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                right: '12px',
+                                top: '50%',
+                                transform: 'translateY(-50%)',
+                                color: '#64748b',
+                                fontSize: '13px',
+                                pointerEvents: 'none',
+                                fontWeight: 600
+                              }}
+                            >
+                              %
+                            </span>
+                          )}
+                        </td>
+                        <td data-label="Amount">
+                          <input
+                            name="amount"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={computeAmount(item) || item.amount}
+                            onChange={(e) => updateItem(idx, 'amount', e.target.value)}
+                          />
+                        </td>
+                        <td data-label="Action">
+                          <button className="btn btn-sm btn-danger" type="button" onClick={() => removeRow(idx)}>
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="total-preview">
+              <span>Computed Total:</span>
+              <strong id="computedTotal">₹ {summary.netTotal.toFixed(2)}</strong>
+            </div>
+          </section>
+        </div>
+
+        {/* Live Mini Bill Preview Side Panel */}
+        {showLivePreview && (
+          <aside className="card live-preview-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <span className="eyebrow">Live Invoice Preview</span>
+              <button className="btn btn-sm btn-muted" onClick={() => setShowLivePreview(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="live-bill-paper" style={{ borderTop: `4px solid ${form.invoiceThemeColor || '#60dde5'}` }}>
+              <div className="live-bill-header">
+                <strong>{form.storeName}</strong>
+                <div>{form.storeAddress}</div>
+                <div>GSTIN: {form.gstin}</div>
+              </div>
+              <div className="live-bill-meta">
+                <div><strong>Bill:</strong> {form.billNo || 'NEW'}</div>
+                <div><strong>Date:</strong> {form.billDate}</div>
+                <div><strong>Patient:</strong> {form.patientName || 'Walk-in'}</div>
+                <div><strong>Mode:</strong> {form.paymentMode} ({form.paymentStatus})</div>
+              </div>
+              <table className="live-bill-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Qty</th>
+                    <th style={{ textAlign: 'right' }}>Amt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeItems.length === 0 ? (
+                    <tr>
+                      <td colSpan="3" style={{ textAlign: 'center', padding: '14px', color: '#64748b' }}>
+                        Add medicines to preview...
+                      </td>
+                    </tr>
+                  ) : (
+                    activeItems.map((it, i) => (
+                      <tr key={i}>
+                        <td>
+                          {it.productName}
+                          <div style={{ fontSize: '10px', color: '#64748b' }}>
+                            {it.batchNo} {it.exp ? `• ${it.exp}` : ''}
+                          </div>
+                        </td>
+                        <td>{it.quantity || 1}</td>
+                        <td style={{ textAlign: 'right' }}>₹{Number(computeAmount(it) || it.amount || 0).toFixed(2)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              <div className="live-bill-totals">
+                <div><span>Sub Total</span><span>₹{summary.grossTotal.toFixed(2)}</span></div>
+                {summary.discountTotal > 0 && (
+                  <div><span>Discount</span><span>-₹{summary.discountTotal.toFixed(2)}</span></div>
+                )}
+                {summary.gstTotal > 0 && (
+                  <div><span>Incl. GST</span><span>₹{summary.gstTotal.toFixed(2)}</span></div>
+                )}
+                <div className="grand"><span>GRAND TOTAL</span><span>₹{summary.netTotal.toFixed(2)}</span></div>
+              </div>
+            </div>
+          </aside>
+        )}
       </main>
+
+      {showConfirmGenerate && (
+        <div className="pdf-popup-overlay" onClick={() => setShowConfirmGenerate(false)}>
+          <div className="pdf-popup-card" style={{ maxWidth: '420px', textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
+            <button className="pdf-popup-close" onClick={() => setShowConfirmGenerate(false)}>
+              ✕
+            </button>
+            <h3 className="pdf-popup-title" style={{ marginBottom: '6px' }}>Confirm Bill &amp; Generate PDF</h3>
+            <p className="pdf-popup-desc" style={{ marginBottom: '12px' }}>
+              Bill save hoga aur medicine stock deduct ho jayega. Continue karein?
+            </p>
+            <div style={{ background: 'rgba(148,163,184,0.12)', borderRadius: '10px', padding: '10px 12px', fontSize: '13px', display: 'grid', gap: '4px', marginBottom: '16px' }}>
+              <div><strong>Bill No:</strong> {form.billNo}</div>
+              <div><strong>Patient:</strong> {form.patientName || 'Walk-in'}</div>
+              <div><strong>Items:</strong> {activeItems.length} medicine(s)</div>
+              <div><strong>Payment:</strong> {form.paymentMode} ({form.paymentStatus})</div>
+              <div><strong>Format:</strong> {printFormat === 'thermal' ? '80mm Thermal' : 'A4 Full Invoice'}</div>
+              <div style={{ fontSize: '15px', marginTop: '4px' }}><strong>Grand Total: ₹ {summary.netTotal.toFixed(2)}</strong></div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button className="btn btn-muted" onClick={() => setShowConfirmGenerate(false)}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" onClick={handleGenerate} disabled={generating}>
+                {generating ? 'Generating...' : 'Confirm & Generate PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPdfPopup && pdfUrl && (
         <div className="pdf-popup-overlay">
           <div className="pdf-popup-card">
-            <button className="pdf-popup-close" onClick={() => setShowPdfPopup(false)}>✕</button>
+            <button className="pdf-popup-close" onClick={() => setShowPdfPopup(false)}>
+              ✕
+            </button>
             <div className="pdf-icon-wrapper">
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                />
               </svg>
             </div>
             <h3 className="pdf-popup-title">PDF Generated Successfully!</h3>
-            <p className="pdf-popup-desc">Your invoice is ready to be downloaded or printed.</p>
+            <p className="pdf-popup-desc">
+              Invoice <strong>{lastBillSnapshot?.billNo}</strong> is ready to download, print, or share.
+            </p>
             <div className="pdf-popup-actions">
-              <a href={pdfUrl} download={`Medical-Bill-${generatedBillNo || 'invoice'}.pdf`} className="pdf-btn-download" onClick={() => { setShowPdfPopup(false); setPdfUrl(null); setPdfBlob(null); }}>
-                <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                Download PDF
+              <a
+                href={pdfUrl}
+                download={`Medical-Bill-${lastBillSnapshot?.billNo || 'invoice'}.pdf`}
+                className="pdf-btn-download"
+              >
+                ↓ Download PDF
               </a>
 
-              <button className="pdf-btn-new" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }} onClick={() => {
-                if (pdfUrl) {
-                  const printWindow = window.open(pdfUrl, '_blank');
-                  if (printWindow) {
-                    printWindow.addEventListener('load', () => printWindow.print());
+              {lastBillSnapshot && (
+                <button
+                  className="whatsapp-btn"
+                  onClick={() => openWhatsAppBill(lastBillSnapshot)}
+                >
+                  📲 Send on WhatsApp
+                </button>
+              )}
+
+              {pdfBlob && typeof navigator !== 'undefined' && navigator.share && (
+                <button
+                  className="pdf-btn-new"
+                  onClick={() =>
+                    sharePdfFile(
+                      pdfBlob,
+                      `Medical-Bill-${lastBillSnapshot?.billNo || 'invoice'}.pdf`,
+                      `Invoice ${lastBillSnapshot?.billNo || ''}`
+                    )
                   }
-                }
-              }}>
+                >
+                  📤 Share PDF File
+                </button>
+              )}
+
+              <button
+                className="pdf-btn-new"
+                onClick={() => {
+                  if (pdfUrl) {
+                    const printWindow = window.open(pdfUrl, '_blank');
+                    if (printWindow) {
+                      printWindow.addEventListener('load', () => printWindow.print());
+                    }
+                  }
+                }}
+              >
                 🖨️ Print Invoice
               </button>
-              <button className="pdf-btn-new" onClick={() => { setShowPdfPopup(false); setPdfUrl(null); setPdfBlob(null); }}>
+              <button className="pdf-btn-new" onClick={clearPdfPreview}>
                 Create New Bill
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        onToggleDark={toggleDark}
+      />
     </div>
   );
 }

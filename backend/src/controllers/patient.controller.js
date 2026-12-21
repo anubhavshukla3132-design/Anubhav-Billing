@@ -1,48 +1,89 @@
 const Patient = require('../models/Patient');
 const Bill = require('../models/Bill');
+const { escapeRegex } = require('../utils/billingMath');
 
-// @desc    Get all patients
+// @desc    Autocomplete search patients by name or phone for billing page
+// @route   GET /api/patients/search
+// @access  Private
+const searchPatients = async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json([]);
+    const safe = escapeRegex(q);
+    const patients = await Patient.find({
+      $or: [
+        { name: { $regex: safe, $options: 'i' } },
+        { phone: { $regex: safe, $options: 'i' } }
+      ]
+    })
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .lean();
+    res.json(patients);
+  } catch (err) {
+    console.error('Patient search error:', err);
+    res.status(500).json({ error: 'Failed to search patients' });
+  }
+};
+
+// @desc    Get all patients with lightweight bill summary & pagination
 // @route   GET /api/patients
 // @access  Private
 const getPatients = async (req, res) => {
   try {
-    const search = req.query.search || '';
-    const pipeline = [];
+    const search = String(req.query.search || '').trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
-    if (search) {
-      pipeline.push({
-        $match: {
+    const matchQuery = search
+      ? {
           $or: [
-            { name: { $regex: search, $options: 'i' } },
-            { phone: { $regex: search, $options: 'i' } }
+            { name: { $regex: escapeRegex(search), $options: 'i' } },
+            { phone: { $regex: escapeRegex(search), $options: 'i' } }
           ]
         }
-      });
-    }
+      : {};
 
-    // Lookup bills for the patient
-    pipeline.push({
-      $lookup: {
-        from: 'bills',
-        localField: '_id',
-        foreignField: 'patient',
-        as: 'bills'
-      }
+    const [total, patients] = await Promise.all([
+      Patient.countDocuments(matchQuery),
+      Patient.aggregate([
+        { $match: matchQuery },
+        { $sort: { createdAt: -1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+        {
+          $lookup: {
+            from: 'bills',
+            let: { pid: '$_id' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$patient', '$$pid'] } } },
+              {
+                $group: {
+                  _id: null,
+                  billCount: { $sum: 1 },
+                  totalSpent: { $sum: { $ifNull: ['$finalTotal', 0] } }
+                }
+              }
+            ],
+            as: 'stats'
+          }
+        },
+        {
+          $addFields: {
+            billCount: { $ifNull: [{ $arrayElemAt: ['$stats.billCount', 0] }, 0] },
+            totalSpent: { $ifNull: [{ $arrayElemAt: ['$stats.totalSpent', 0] }, 0] }
+          }
+        },
+        { $project: { stats: 0 } }
+      ])
+    ]);
+
+    res.json({
+      data: patients,
+      total,
+      page,
+      totalPages: Math.max(1, Math.ceil(total / limit))
     });
-
-    // Get all patients regardless of whether they have a bill or not
-
-    // Remove the large bills array from the payload, we just needed it for filtering
-    pipeline.push({
-      $project: {
-        bills: 0
-      }
-    });
-
-    pipeline.push({ $sort: { createdAt: -1 } });
-
-    const patients = await Patient.aggregate(pipeline);
-    res.json(patients);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch patients' });
@@ -54,18 +95,21 @@ const getPatients = async (req, res) => {
 // @access  Private
 const getPatientHistory = async (req, res) => {
   try {
-    const patient = await Patient.findById(req.params.id);
+    const patient = await Patient.findById(req.params.id).lean();
     if (!patient) {
       return res.status(404).json({ error: 'Patient not found' });
     }
-    const bills = await Bill.find({ patient: req.params.id }).sort({ createdAt: -1 });
-    
-    // Calculate LTV
+    const bills = await Bill.find({ patient: req.params.id }).sort({ createdAt: -1 }).lean();
+
     const totalSpent = bills.reduce((sum, bill) => sum + (bill.finalTotal || 0), 0);
+    const pendingBalance = bills
+      .filter((b) => b.paymentStatus === 'Pending' || b.paymentStatus === 'Partial')
+      .reduce((sum, b) => sum + Math.max(0, (b.finalTotal || 0) - (b.paidAmount || 0)), 0);
 
     res.json({
       patient,
       totalSpent,
+      pendingBalance,
       history: bills
     });
   } catch (err) {
@@ -83,7 +127,6 @@ const deletePatient = async (req, res) => {
     if (!patient) {
       return res.status(404).json({ error: 'Patient not found' });
     }
-    // Optionally delete associated bills. We will leave bills as they are for accounting.
     res.json({ message: 'Patient deleted successfully' });
   } catch (err) {
     console.error(err);
@@ -92,6 +135,7 @@ const deletePatient = async (req, res) => {
 };
 
 module.exports = {
+  searchPatients,
   getPatients,
   getPatientHistory,
   deletePatient

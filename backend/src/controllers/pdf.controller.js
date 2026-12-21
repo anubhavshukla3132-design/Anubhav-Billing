@@ -1,53 +1,121 @@
-const { chromium } = require("playwright");
-const QRCode = require("qrcode");
-const mongoose = require("mongoose");
-const Bill = require("../models/Bill");
-const Patient = require("../models/Patient");
-const Medicine = require("../models/Medicine");
-const { generateMedicalBillHTML } = require("../templates/medical-bill.template");
+const QRCode = require('qrcode');
+const mongoose = require('mongoose');
+const Bill = require('../models/Bill');
+const Patient = require('../models/Patient');
+const Medicine = require('../models/Medicine');
+const Counter = require('../models/Counter');
+const { getOrCreateSettings } = require('./settings.controller');
+const { generateMedicalBillPdf, generateThermalBillPdf } = require('../utils/pdfGenerator');
+const { computeBillTotals, lineValues, escapeRegex, getExpiryStatus, unitsPerPack, round2 } = require('../utils/billingMath');
+const { logAudit } = require('../utils/auditLogger');
+
+async function generateUpiQr(upiId, storeName, amount) {
+  try {
+    const upiString = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(storeName)}&am=${Number(amount).toFixed(2)}&cu=INR`;
+    return await QRCode.toDataURL(upiString);
+  } catch (err) {
+    console.error('QR Code generation failed:', err);
+    return '';
+  }
+}
+
+async function resolveMedicineForBillItem(item) {
+  if (item.medicineId && mongoose.isValidObjectId(item.medicineId)) {
+    const byId = await Medicine.findById(item.medicineId);
+    if (byId) return byId;
+  }
+  const safeName = escapeRegex(String(item.productName || item.name || '').trim());
+  if (!safeName) return null;
+  if (item.batchNo && String(item.batchNo).trim()) {
+    const byNameBatch = await Medicine.findOne({
+      name: new RegExp(`^${safeName}$`, 'i'),
+      batchNo: new RegExp(`^${escapeRegex(String(item.batchNo).trim())}$`, 'i')
+    });
+    if (byNameBatch) return byNameBatch;
+  }
+  return Medicine.findOne({ name: new RegExp(`^${safeName}$`, 'i') });
+}
 
 async function generatePDF(req, res) {
-  let browser;
-
   try {
-    const data = req.body;
+    const data = { ...(req.body || {}) };
+    const format = String(data.format || req.query.format || 'a4').toLowerCase() === 'thermal' ? 'thermal' : 'a4';
+    const userRole = req.session?.user?.role || 'owner';
 
-    // 1. Generate UPI QR Code (if an amount is provided/calculated)
-    // The frontend should ideally send `grandTotal` and we use that for the QR.
-    let upiQrCodeUrl = "";
-    const upiId = process.env.UPI_ID || "7398188195@paytm"; // Default fallback
-    const storeName = data.storeName || "KRISHNA MEDICAL STORE";
-    const amount = data.grandTotal ? Number(data.grandTotal).toFixed(2) : "0.00"; 
-    
-    // Only generate QR if amount > 0 or if we want to default it without amount
-    const upiString = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(storeName)}&am=${amount}&cu=INR`;
-    try {
-      upiQrCodeUrl = await QRCode.toDataURL(upiString);
-      data.upiQrCodeUrl = upiQrCodeUrl;
-    } catch (err) {
-      console.error("QR Code generation failed:", err);
+    const settings =
+      mongoose.connection.readyState === 1
+        ? await getOrCreateSettings().catch(() => ({}))
+        : {};
+
+    const storeName = data.storeName || settings.storeName || 'KRISHNA MEDICAL STORE';
+    const upiId = data.upiId || settings.upiId || process.env.UPI_ID || '7398188195@paytm';
+    const signatoryName = data.signatoryName || settings.signatoryName || 'Anubhav Shukla';
+
+    const rawItems = Array.isArray(data.items) ? data.items : [];
+    const validItems = rawItems.filter((i) => i && String(i.productName || i.name || '').trim() !== '');
+
+    if (validItems.length === 0) {
+      return res.status(400).json({ error: 'At least one medicine item is required to generate a bill.' });
     }
 
-    // 2. Save Bill to MongoDB (if connected)
-    if (mongoose.connection.readyState === 1 && data.patientName) {
-      try {
-        let patient = false;
-        const pName = data.patientName ? data.patientName.trim() : "";
-        const pMobile = data.patientMobile ? data.patientMobile.trim() : "";
-        const pAddress = data.patientAddress ? data.patientAddress.trim() : "";
+    // Enforce staff discount ceiling if configured
+    const maxStaffDiscount = Number(settings.maxStaffDiscountPct ?? 20);
+    if (userRole === 'staff' && Number.isFinite(maxStaffDiscount)) {
+      const overDiscount = validItems.find((i) => (Number(i.discount) || 0) > maxStaffDiscount);
+      if (overDiscount) {
+        return res.status(403).json({
+          error: `Staff discount cannot exceed ${maxStaffDiscount}% (found ${overDiscount.discount}% on ${overDiscount.productName}).`
+        });
+      }
+    }
 
-        if (pMobile) {
-           patient = await Patient.findOne({ phone: pMobile });
-        }
+    const totals = computeBillTotals(validItems);
+    const upiQrCodeUrl = await generateUpiQr(upiId, storeName, totals.finalTotal);
+
+    const paymentMode = ['Cash', 'UPI', 'Card', 'Credit'].includes(data.paymentMode) ? data.paymentMode : 'Cash';
+    const paymentStatus = ['Paid', 'Pending', 'Partial'].includes(data.paymentStatus)
+      ? data.paymentStatus
+      : paymentMode === 'Credit'
+        ? 'Pending'
+        : 'Paid';
+
+    const templateData = {
+      ...data,
+      storeName,
+      storeTagline: data.storeTagline || settings.storeTagline,
+      storeAddress: data.storeAddress || settings.storeAddress,
+      storePhone: data.storePhone || settings.storePhone,
+      storeEmail: data.storeEmail || settings.storeEmail,
+      gstin: data.gstin || settings.gstin,
+      drugLicense1: data.drugLicense1 || settings.drugLicense1,
+      drugLicense2: data.drugLicense2 || settings.drugLicense2,
+      signatoryName,
+      upiQrCodeUrl,
+      paymentMode,
+      paymentStatus,
+      storeLogo: settings.storeLogo || '',
+      jurisdictionCity: data.jurisdictionCity || settings.jurisdictionCity || 'Lucknow',
+      termsLine1: data.termsLine1 || settings.termsLine1 || '',
+      termsLine2: data.termsLine2 || settings.termsLine2 || '',
+      invoiceThemeColor: data.invoiceThemeColor || settings.invoiceThemeColor || '#60dde5',
+      showLogoOnBill: settings.showLogoOnBill !== false,
+      showPaidStamp: settings.showPaidStamp !== false,
+      grandTotal: totals.finalTotal.toFixed(2)
+    };
+
+    if (mongoose.connection.readyState === 1) {
+      const pName = String(data.patientName || '').trim() || 'Walk-in';
+      const pMobile = String(data.patientMobile || '').trim();
+      const pAddress = String(data.patientAddress || '').trim();
+
+      let patient = null;
+      if (pName !== 'Walk-in' || pMobile) {
+        if (pMobile) patient = await Patient.findOne({ phone: pMobile });
         if (!patient) {
-          patient = await Patient.create({
-            name: pName,
-            phone: pMobile,
-            address: pAddress
-          });
+          patient = await Patient.create({ name: pName, phone: pMobile, address: pAddress });
         } else {
           let updated = false;
-          if (pName && patient.name !== pName) {
+          if (pName && pName !== 'Walk-in' && patient.name !== pName) {
             patient.name = pName;
             updated = true;
           }
@@ -55,170 +123,311 @@ async function generatePDF(req, res) {
             patient.address = pAddress;
             updated = true;
           }
-          if (updated) {
-            await patient.save();
+          if (updated) await patient.save();
+        }
+      }
+
+      const invoiceNumber = String(data.billNo || '').trim() || `INV-${Date.now()}`;
+      const existingBill = await Bill.findOne({ invoiceNumber });
+
+      const oldQtyByMedId = new Map();
+      const oldQtyByKey = new Map();
+
+      if (existingBill && existingBill.items) {
+        for (const item of existingBill.items) {
+          if (item.medicineId) {
+            const idStr = String(item.medicineId);
+            oldQtyByMedId.set(idStr, (oldQtyByMedId.get(idStr) || 0) + (Number(item.quantity) || 0));
+          } else {
+            const key = `${String(item.name || '').toLowerCase()}::${String(item.batchNo || '').toLowerCase()}`;
+            oldQtyByKey.set(key, (oldQtyByKey.get(key) || 0) + (Number(item.quantity) || 0));
           }
         }
-
-        const invoiceNumber = data.billNo || `INV-${Date.now()}`;
-        
-        // --- Smart Stock Deduction (handles Edits & New Bills) ---
-        const existingBill = await Bill.findOne({ invoiceNumber });
-        const newItems = (data.items || []).filter(i => i.productName && i.productName.trim() !== "");
-        
-        const oldStockMap = {};
-        if (existingBill && existingBill.items) {
-          existingBill.items.forEach(item => {
-             oldStockMap[item.name] = (oldStockMap[item.name] || 0) + item.quantity;
-          });
-        }
-        
-        const newStockMap = {};
-        newItems.forEach(item => {
-             newStockMap[item.productName] = (newStockMap[item.productName] || 0) + (Number(item.quantity) || 1);
-        });
-        
-        const allMedicineNames = new Set([...Object.keys(oldStockMap), ...Object.keys(newStockMap)]);
-        
-        // --- Validate stock won't go negative ---
-        const insufficientStock = [];
-        for (const medName of allMedicineNames) {
-           const oldQ = oldStockMap[medName] || 0;
-           const newQ = newStockMap[medName] || 0;
-           const diff = newQ - oldQ;
-           if (diff > 0) {
-              const med = await Medicine.findOne({ name: new RegExp(`^${medName}$`, 'i') });
-              if (med && typeof med.stock === 'number') {
-                 if (med.stock < diff) {
-                    insufficientStock.push({ name: medName, available: med.stock, requested: newQ });
-                 }
-              }
-           }
-        }
-        if (insufficientStock.length > 0) {
-           return res.status(400).json({
-              error: `Stock insufficient for: ${insufficientStock.map(i => `${i.name} (Available: ${i.available}, Requested: ${i.requested})`).join(', ')}`
-           });
-        }
-        // --- End validation ---
-        
-        for (const medName of allMedicineNames) {
-           const oldQ = oldStockMap[medName] || 0;
-           const newQ = newStockMap[medName] || 0;
-           const diff = newQ - oldQ; 
-           if (diff !== 0) {
-              await Medicine.updateOne(
-                 { name: new RegExp(`^${medName}$`, 'i') },
-                 { $inc: { stock: -diff } }
-              );
-           }
-        }
-        // --------------------------------------------------------
-
-        await Bill.findOneAndUpdate(
-          { invoiceNumber },
-          {
-            invoiceNumber,
-            patient: patient._id,
-            billDate: data.billDate || "",
-            doctorName: data.doctorName || "",
-            prescription: data.prescription || "",
-            items: (data.items || []).filter(i => i.productName && i.productName.trim() !== "").map(i => ({
-              name: i.productName,
-              packing: i.packing || "",
-              batchNo: i.batchNo || "",
-              exp: i.exp || "",
-              quantity: Number(i.quantity) || 1,
-              mrp: Number(i.mrp) || 0,
-              discount: Number(i.discount) || 0,
-              price: Number(i.mrp) || 0,
-              total: Number(i.amount) || 0
-            })),
-            subtotal: Number(amount) || 0,
-            finalTotal: Number(amount) || 0,
-            upiQrCodeUrl,
-            createdBy: req.session?.user?.username || "Admin"
-          },
-          { upsert: true, new: true }
-        );
-      } catch (dbErr) {
-        console.error("Failed to save bill to DB:", dbErr.message);
       }
+
+      const resolvedMeds = [];
+      const requestedQtyByMedId = new Map();
+      const expiredWarnings = [];
+
+      for (const item of validItems) {
+        const med = await resolveMedicineForBillItem(item);
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        resolvedMeds.push({ item, med, qty });
+
+        if (med) {
+          const idStr = String(med._id);
+          requestedQtyByMedId.set(idStr, (requestedQtyByMedId.get(idStr) || 0) + qty);
+
+          if (settings.blockExpiredBilling && getExpiryStatus(med.exp) === 'expired') {
+            expiredWarnings.push(`${med.name} (Batch ${med.batchNo}, Exp ${med.exp})`);
+          }
+        }
+      }
+
+      if (expiredWarnings.length > 0) {
+        return res.status(400).json({
+          error: `Expired medicines blocked by store policy: ${expiredWarnings.join(', ')}`
+        });
+      }
+
+      const insufficientStock = [];
+      for (const [medId, newQ] of requestedQtyByMedId.entries()) {
+        const med = resolvedMeds.find((r) => r.med && String(r.med._id) === medId)?.med;
+        if (!med || typeof med.stock !== 'number') continue;
+
+        const key = `${med.name.toLowerCase()}::${String(med.batchNo || '').toLowerCase()}`;
+        const oldQ = (oldQtyByMedId.get(medId) || 0) + (oldQtyByKey.get(key) || 0);
+        const diff = newQ - oldQ;
+
+        if (diff > 0 && med.stock < diff) {
+          insufficientStock.push({ name: `${med.name} (${med.batchNo})`, available: med.stock, requested: newQ });
+        }
+      }
+
+      if (insufficientStock.length > 0) {
+        return res.status(400).json({
+          error: `Stock insufficient for: ${insufficientStock
+            .map((i) => `${i.name} (Available: ${i.available}, Requested: ${i.requested})`)
+            .join(', ')}`
+        });
+      }
+
+      const allAffectedIds = new Set([...oldQtyByMedId.keys(), ...requestedQtyByMedId.keys()]);
+      for (const medId of allAffectedIds) {
+        const med = await Medicine.findById(medId);
+        if (!med) continue;
+        const key = `${med.name.toLowerCase()}::${String(med.batchNo || '').toLowerCase()}`;
+        const oldQ = (oldQtyByMedId.get(medId) || 0) + (oldQtyByKey.get(key) || 0);
+        const newQ = requestedQtyByMedId.get(medId) || 0;
+        const diff = newQ - oldQ;
+        if (diff !== 0) {
+          await Medicine.updateOne({ _id: med._id }, { $inc: { stock: -diff } });
+        }
+      }
+
+      for (const [key, oldQ] of oldQtyByKey.entries()) {
+        const [nameLower, batchLower] = key.split('::');
+        const stillMatched = resolvedMeds.some(
+          (r) => r.med && r.med.name.toLowerCase() === nameLower && String(r.med.batchNo || '').toLowerCase() === batchLower
+        );
+        if (!stillMatched && oldQ > 0) {
+          await Medicine.updateOne(
+            { name: new RegExp(`^${escapeRegex(nameLower)}$`, 'i') },
+            { $inc: { stock: oldQ } }
+          );
+        }
+      }
+
+      const paidAmount =
+        paymentStatus === 'Paid'
+          ? totals.finalTotal
+          : paymentStatus === 'Pending'
+            ? 0
+            : Math.min(totals.finalTotal, Math.max(0, Number(data.paidAmount) || 0));
+
+      let totalCost = 0;
+      const billItems = resolvedMeds.map(({ item, med, qty }) => {
+        const lv = lineValues(item);
+        const packCost = Number(med?.purchasePrice) || 0;
+        const packUnits = unitsPerPack(item.packing || med?.packing);
+        const lineCost = packCost > 0 ? round2((qty / packUnits) * packCost) : 0;
+        totalCost += lineCost;
+
+        return {
+          medicineId: med ? med._id : undefined,
+          name: item.productName || item.name,
+          packing: item.packing || '',
+          batchNo: item.batchNo || '',
+          exp: item.exp || '',
+          hsn: item.hsn || med?.hsn || '',
+          scheduleType: item.scheduleType || med?.scheduleType || 'OTC',
+          gstRate: lv.gstRate,
+          gstAmount: lv.gstAmount,
+          quantity: qty,
+          mrp: Number(item.mrp) || 0,
+          discount: Number(item.discount) || 0,
+          price: Number(item.mrp) || 0,
+          costPrice: packCost,
+          total: lv.net
+        };
+      });
+
+      totalCost = round2(totalCost);
+      const estimatedProfit = totalCost > 0 ? round2(totals.finalTotal - totalCost) : 0;
+
+      await Bill.findOneAndUpdate(
+        { invoiceNumber },
+        {
+          invoiceNumber,
+          patient: patient ? patient._id : undefined,
+          patientSnapshot: { name: pName, phone: pMobile, address: pAddress },
+          storeSnapshot: {
+            storeName: templateData.storeName,
+            storeTagline: templateData.storeTagline,
+            storeAddress: templateData.storeAddress,
+            storePhone: templateData.storePhone,
+            storeEmail: templateData.storeEmail,
+            gstin: templateData.gstin,
+            drugLicense1: templateData.drugLicense1,
+            drugLicense2: templateData.drugLicense2,
+            signatoryName,
+            jurisdictionCity: templateData.jurisdictionCity,
+            termsLine1: templateData.termsLine1,
+            termsLine2: templateData.termsLine2,
+            invoiceThemeColor: templateData.invoiceThemeColor
+          },
+          billDate: data.billDate || '',
+          doctorName: data.doctorName || '',
+          prescription: data.prescription || '',
+          footerNote: data.footerNote || '',
+          items: billItems,
+          subtotal: totals.subtotal,
+          discount: totals.discount,
+          tax: totals.gstTotal,
+          cgst: totals.cgst,
+          sgst: totals.sgst,
+          finalTotal: totals.finalTotal,
+          totalCost,
+          estimatedProfit,
+          paymentMode,
+          paymentStatus,
+          paidAmount,
+          upiQrCodeUrl,
+          createdBy: req.session?.user?.username || 'Admin'
+        },
+        { upsert: true, new: true }
+      );
+
+      await logAudit({
+        req,
+        action: existingBill ? 'BILL_UPDATED' : 'BILL_CREATED',
+        target: invoiceNumber,
+        details: `${pName} • ₹${totals.finalTotal.toFixed(2)} (${paymentMode}/${paymentStatus})`
+      });
     }
 
-    // Generate HTML
-    const html = generateMedicalBillHTML(data);
+    const pdfBuffer =
+      format === 'thermal'
+        ? await generateThermalBillPdf(templateData)
+        : await generateMedicalBillPdf(templateData);
 
-    // Launch Chromium (Render compatible)
-    browser = await chromium.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-        "--no-zygote",
-        "--single-process"
-      ]
-    });
-
-    const page = await browser.newPage();
-
-    // Set HTML content
-    await page.setContent(html, {
-      waitUntil: "networkidle",
-      timeout: 60000
-    });
-
-    // Generate PDF
-    const pdfBuffer = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      margin: {
-        top: "10mm",
-        bottom: "10mm",
-        left: "10mm",
-        right: "10mm"
-      }
-    });
-
-    // Send PDF response
-    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=medical-bill-${Date.now()}.pdf`
+      'Content-Disposition',
+      `attachment; filename=medical-bill-${encodeURIComponent(data.billNo || Date.now())}.pdf`
     );
-
     return res.send(pdfBuffer);
-
   } catch (error) {
-    console.error("PDF generation error:", error);
+    console.error('PDF generation error:', error);
     return res.status(500).json({
-      error: "PDF generation failed",
+      error: 'PDF generation failed',
       message: error.message
     });
-  } finally {
-    if (browser) {
-      await browser.close();
-    }
   }
 }
 
-async function getNextBillNumber(req, res) {
+async function getNextBillNumber(_req, res) {
   try {
-    const lastBill = await Bill.findOne().sort({ createdAt: -1 });
-    let nextNum = 1;
-    if (lastBill && lastBill.invoiceNumber) {
-      const match = lastBill.invoiceNumber.match(/\d+$/);
-      if (match) {
-        nextNum = parseInt(match[0], 10) + 1;
+    const settings = await getOrCreateSettings().catch(() => ({ invoicePrefix: 'KMS' }));
+    const prefix = (settings.invoicePrefix || 'KMS').toUpperCase();
+
+    let counter = await Counter.findById('invoice_seq');
+    if (!counter) {
+      const bills = await Bill.find({}, { invoiceNumber: 1 }).sort({ createdAt: -1 }).limit(50).lean();
+      let maxNum = 0;
+      for (const b of bills) {
+        const match = String(b.invoiceNumber || '').match(/\d+$/);
+        if (match) {
+          const val = parseInt(match[0], 10);
+          if (val > maxNum) maxNum = val;
+        }
       }
+      counter = await Counter.findOneAndUpdate(
+        { _id: 'invoice_seq' },
+        { $setOnInsert: { seq: maxNum } },
+        { upsert: true, new: true }
+      );
     }
-    const nextInvoice = `KMS${String(nextNum).padStart(5, '0')}`;
-    res.json({ nextBillNo: nextInvoice });
+
+    const next = await Counter.findByIdAndUpdate('invoice_seq', { $inc: { seq: 1 } }, { new: true });
+    const nextInvoice = `${prefix}${String(next.seq).padStart(5, '0')}`;
+    return res.json({ nextBillNo: nextInvoice });
   } catch (error) {
-    res.json({ nextBillNo: `KMS${Date.now().toString().slice(-5)}` });
+    return res.json({ nextBillNo: `KMS${Date.now().toString().slice(-5)}` });
   }
 }
 
-module.exports = { generatePDF, getNextBillNumber };
+async function downloadSavedBillPdf(req, res) {
+  try {
+    const bill = await Bill.findById(req.params.id).populate('patient').lean();
+    if (!bill) {
+      return res.status(404).json({ error: 'Bill not found' });
+    }
+
+    const settings = await getOrCreateSettings().catch(() => ({}));
+    const format = String(req.query.format || 'a4').toLowerCase() === 'thermal' ? 'thermal' : 'a4';
+
+    const store = bill.storeSnapshot || {};
+    const storeName = store.storeName || settings.storeName || 'KRISHNA MEDICAL STORE';
+    const upiId = settings.upiId || process.env.UPI_ID || '7398188195@paytm';
+    const upiQrCodeUrl = bill.upiQrCodeUrl || (await generateUpiQr(upiId, storeName, bill.finalTotal));
+
+    const templateData = {
+      storeName,
+      storeTagline: store.storeTagline || settings.storeTagline,
+      storeAddress: store.storeAddress || settings.storeAddress,
+      storePhone: store.storePhone || settings.storePhone,
+      storeEmail: store.storeEmail || settings.storeEmail,
+      gstin: store.gstin || settings.gstin,
+      drugLicense1: store.drugLicense1 || settings.drugLicense1,
+      drugLicense2: store.drugLicense2 || settings.drugLicense2,
+      signatoryName: store.signatoryName || settings.signatoryName || 'Anubhav Shukla',
+      billNo: bill.invoiceNumber,
+      billDate: bill.billDate,
+      patientName: bill.patient?.name || bill.patientSnapshot?.name || 'Walk-in',
+      patientMobile: bill.patient?.phone || bill.patientSnapshot?.phone || '',
+      patientAddress: bill.patient?.address || bill.patientSnapshot?.address || '',
+      doctorName: bill.doctorName || '',
+      prescription: bill.prescription || '',
+      footerNote: bill.footerNote || '',
+      paymentMode: bill.paymentMode || 'Cash',
+      paymentStatus: bill.paymentStatus || 'Paid',
+      storeLogo: settings.storeLogo || '',
+      jurisdictionCity: store.jurisdictionCity || settings.jurisdictionCity || 'Lucknow',
+      termsLine1: store.termsLine1 || settings.termsLine1 || '',
+      termsLine2: store.termsLine2 || settings.termsLine2 || '',
+      invoiceThemeColor: store.invoiceThemeColor || settings.invoiceThemeColor || '#60dde5',
+      showLogoOnBill: settings.showLogoOnBill !== false,
+      showPaidStamp: settings.showPaidStamp !== false,
+      upiQrCodeUrl,
+      items: (bill.items || []).map((i) => ({
+        productName: i.name,
+        packing: i.packing,
+        batchNo: i.batchNo,
+        exp: i.exp,
+        hsn: i.hsn,
+        gstRate: i.gstRate,
+        quantity: i.quantity,
+        mrp: i.mrp || i.price,
+        discount: i.discount,
+        amount: i.total
+      }))
+    };
+
+    const pdfBuffer =
+      format === 'thermal'
+        ? await generateThermalBillPdf(templateData)
+        : await generateMedicalBillPdf(templateData);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename=medical-bill-${encodeURIComponent(bill.invoiceNumber)}.pdf`
+    );
+    return res.send(pdfBuffer);
+  } catch (error) {
+    console.error('Error downloading saved bill PDF:', error);
+    return res.status(500).json({ error: 'Failed to generate saved bill PDF' });
+  }
+}
+
+module.exports = { generatePDF, getNextBillNumber, downloadSavedBillPdf };

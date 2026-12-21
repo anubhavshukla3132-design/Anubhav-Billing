@@ -1,10 +1,17 @@
 const express = require('express');
 const router = express.Router();
-const { getPatients, getPatientHistory, deletePatient } = require('../controllers/patient.controller');
+const {
+  searchPatients,
+  getPatients,
+  getPatientHistory,
+  deletePatient
+} = require('../controllers/patient.controller');
 const { requireAuth } = require('../middleware/auth.middleware');
 
 router.use(requireAuth);
+
 router.get('/', getPatients);
+router.get('/search', searchPatients);
 router.get('/:id/history', getPatientHistory);
 router.delete('/:id', deletePatient);
 
