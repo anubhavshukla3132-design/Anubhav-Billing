@@ -1,7 +1,7 @@
 {
-  "name": "Anubhav Medical Billing",
-  "short_name": "Billing",
-  "description": "Installable PWA for Anubhav Medical Billing PDF generator.",
+  "name": "MedBill Pro",
+  "short_name": "MedBill Pro",
+  "description": "Installable PWA for MedBill Pro pharmacy POS, inventory & billing.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b1a30",

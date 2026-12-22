@@ -1,6 +1,6 @@
-# Anubhav Medical Billing
+# MedBill Pro
 
-React + Express app for generating A4 medical bill PDFs with Playwright. The project is split into a backend API and a frontend SPA.
+React + Express pharmacy POS, inventory, GST & medical billing app. The project is split into a backend API and a frontend SPA.
 
 ## Structure
 ```

@@ -35,7 +35,7 @@ exports.exportBills = async (_req, res) => {
     const csv = json2csv.parse(formattedBills);
 
     res.header('Content-Type', 'text/csv; charset=utf-8');
-    res.attachment('Anubhav_Billing_Invoices.csv');
+    res.attachment('MedBill_Pro_Invoices.csv');
     return res.send(csv);
   } catch (error) {
     console.error('Export Bills Error:', error);
@@ -81,7 +81,7 @@ exports.exportMedicines = async (_req, res) => {
     const csv = json2csv.parse(formattedMeds);
 
     res.header('Content-Type', 'text/csv; charset=utf-8');
-    res.attachment('Anubhav_Billing_Inventory.csv');
+    res.attachment('MedBill_Pro_Inventory.csv');
     return res.send(csv);
   } catch (error) {
     console.error('Export Medicines Error:', error);
@@ -178,7 +178,7 @@ exports.exportGstr1 = async (req, res) => {
 
     const csv = new Parser({ fields }).parse(rows);
     res.header('Content-Type', 'text/csv; charset=utf-8');
-    res.attachment(`Anubhav_GSTR1_HSN_Summary_${from || 'all'}.csv`);
+    res.attachment(`MedBill_Pro_GSTR1_HSN_Summary_${from || 'all'}.csv`);
     return res.send(csv);
   } catch (error) {
     console.error('Export GSTR1 Error:', error);

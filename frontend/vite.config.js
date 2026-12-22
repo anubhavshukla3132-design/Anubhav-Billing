@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const appName = 'Anubhav Medical Billing';
+const appName = 'MedBill Pro';
 const themeColor = '#0f243f';
 const backgroundColor = '#0b1a30';
 
@@ -18,8 +18,8 @@ export default defineConfig({
       },
       manifest: {
         name: appName,
-        short_name: 'Billing',
-        description: 'Installable PWA for Anubhav Medical Billing PDF generator.',
+        short_name: 'MedBill Pro',
+        description: 'Installable PWA for MedBill Pro pharmacy POS, inventory & billing.',
         theme_color: themeColor,
         background_color: backgroundColor,
         display: 'standalone',

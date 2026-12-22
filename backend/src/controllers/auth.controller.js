@@ -122,7 +122,7 @@ function getMe(req, res) {
 async function getPublicBrand(_req, res) {
   try {
     if (mongoose.connection.readyState !== 1) {
-      return res.json({ appBrandName: 'MedBill Pro', storeName: 'Anubhav Medical Billing', storeLogo: '', planName: 'PRO COMMERCIAL' });
+      return res.json({ appBrandName: 'MedBill Pro', storeName: 'KRISHNA MEDICAL STORE', storeLogo: '', planName: 'PRO COMMERCIAL' });
     }
     const Settings = require('../models/Settings');
     const s = await Settings.findOne({ key: 'default' })

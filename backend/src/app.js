@@ -83,7 +83,7 @@ app.use('/api/users', userRoutes);
 app.use('/api', requireAuth, pdfRoutes);
 
 app.get('/', (_req, res) => {
-  res.json({ ok: true, service: 'Anubhav Billing API' });
+  res.json({ ok: true, service: 'MedBill Pro API' });
 });
 
 app.get('/health', (_req, res) => {
