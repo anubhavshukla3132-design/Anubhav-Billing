@@ -598,11 +598,31 @@ tbody td input {
 
   .actions {
     width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .actions .btn {
-    flex: 1 1 100%;
+    flex: 1 1 calc(50% - 4px);
     height: 38px;
+  }
+
+  .actions .btn-primary,
+  .actions #generateBtn {
+    flex: 1 1 100%;
+    height: 42px;
+  }
+
+  .toolbar .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .shortcut-bar {
+    display: none !important;
   }
 
   /* --- Professional Compact Mobile Toolbar --- */
@@ -734,18 +754,18 @@ tbody td input {
     transform: translateX(14px);
   }
 
-  /* --- Table cards on mobile --- */
+  /* --- Table cards on mobile (scoped away from live-bill-table & report-table) --- */
   .table-wrap {
     border: none;
     overflow: visible;
   }
 
-  table {
+  table:not(.live-bill-table):not(.report-table) {
     min-width: 0 !important;
     display: block;
   }
 
-  thead {
+  table:not(.live-bill-table):not(.report-table) thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -754,55 +774,189 @@ tbody td input {
     white-space: nowrap;
   }
 
-  tbody {
+  table:not(.live-bill-table):not(.report-table) tbody {
     display: block;
   }
 
-  tbody tr {
+  table:not(.live-bill-table):not(.report-table) tbody tr {
     display: block;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
     margin-bottom: 10px;
-    background: #fff;
+    background: var(--card);
     overflow: hidden;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.04);
   }
 
-  tbody tr + tr td {
+  table:not(.live-bill-table):not(.report-table) tbody tr + tr td {
     border-top: none;
   }
 
-  tbody td {
+  table:not(.live-bill-table):not(.report-table) tbody td {
     display: grid;
-    grid-template-columns: minmax(90px, 110px) 1fr;
+    grid-template-columns: minmax(86px, 108px) 1fr;
     align-items: center;
     gap: 8px;
-    padding: 10px 14px;
-    border-top: 1px solid #f1f5f9;
-    font-size: 14px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--line);
+    font-size: 13.5px;
   }
 
-  tbody td:first-child {
+  table:not(.live-bill-table):not(.report-table) tbody td:first-child {
     border-top: none;
   }
 
-  tbody td::before {
+  table:not(.live-bill-table):not(.report-table) tbody td::before {
     content: attr(data-label);
     font-size: 11px;
-    font-weight: 700;
-    color: #64748b;
+    font-weight: 600;
+    color: var(--muted);
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
   }
 
-  tbody td.center {
+  table:not(.live-bill-table):not(.report-table) tbody td.center {
     text-align: left;
   }
 
-  tbody td input,
-  tbody td .btn {
+  table:not(.live-bill-table):not(.report-table) tbody td input,
+  table:not(.live-bill-table):not(.report-table) tbody td .btn {
     width: 100%;
     min-height: 36px;
+  }
+
+  /* Compact 6-col Mobile Grid for POS Dispensed Medicines Cards (~3x shorter!) */
+  .billing-table-wrap table tbody tr {
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    overflow: visible !important;
+  }
+
+  .billing-table-wrap table tbody td {
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 4px !important;
+    padding: 0 !important;
+    border-top: none !important;
+    min-width: 0;
+  }
+
+  .billing-table-wrap table tbody td::before {
+    font-size: 10px !important;
+    letter-spacing: 0.35px !important;
+  }
+
+  /* Header row: Item #1 on left, compact Remove on right */
+  .billing-table-wrap table tbody td:nth-child(1) {
+    grid-column: 1 / 4;
+    grid-row: 1;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 6px !important;
+    font-weight: 700;
+    font-size: 13px;
+    padding-bottom: 6px !important;
+    border-bottom: 1px solid var(--line) !important;
+  }
+  .billing-table-wrap table tbody td:nth-child(10) {
+    grid-column: 4 / 7;
+    grid-row: 1;
+    flex-direction: row !important;
+    justify-content: flex-end;
+    align-items: center !important;
+    padding-bottom: 6px !important;
+    border-bottom: 1px solid var(--line) !important;
+  }
+  .billing-table-wrap table tbody td:nth-child(10)::before {
+    display: none;
+  }
+  .billing-table-wrap table tbody td:nth-child(10) .btn {
+    width: auto !important;
+    min-height: 28px !important;
+    height: 28px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+  }
+
+  /* Row 2: Product Name full width */
+  .billing-table-wrap table tbody td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  /* Row 3: Packing + Batch */
+  .billing-table-wrap table tbody td:nth-child(3) { grid-column: 1 / 4; grid-row: 3; }
+  .billing-table-wrap table tbody td:nth-child(4) { grid-column: 4 / 7; grid-row: 3; }
+  /* Row 4: Exp + Quantity */
+  .billing-table-wrap table tbody td:nth-child(5) { grid-column: 1 / 4; grid-row: 4; }
+  .billing-table-wrap table tbody td:nth-child(6) { grid-column: 4 / 7; grid-row: 4; }
+  /* Row 5: MRP + Disc% + Amount */
+  .billing-table-wrap table tbody td:nth-child(7) { grid-column: 1 / 3; grid-row: 5; }
+  .billing-table-wrap table tbody td:nth-child(8) { grid-column: 3 / 5; grid-row: 5; }
+  .billing-table-wrap table tbody td:nth-child(9) { grid-column: 5 / 7; grid-row: 5; }
+
+  .billing-table-wrap table tbody td input {
+    height: 36px;
+    padding: 0 9px;
+    font-size: 13.5px;
+  }
+
+  /* Preserve clean live-bill-paper table on mobile */
+  .live-bill-table {
+    display: table !important;
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  .live-bill-table thead {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    clip: auto !important;
+    overflow: visible !important;
+  }
+  .live-bill-table tbody {
+    display: table-row-group !important;
+  }
+  .live-bill-table tr {
+    display: table-row !important;
+    border: none !important;
+    margin: 0 !important;
+  }
+  .live-bill-table th,
+  .live-bill-table td {
+    display: table-cell !important;
+    padding: 5px 4px !important;
+    border-top: none !important;
+  }
+  .live-bill-table td::before {
+    display: none !important;
+  }
+
+  /* Preserve scrollable report-table inside ReportPreviewModal on mobile */
+  .report-table {
+    display: table !important;
+    min-width: 680px !important;
+    width: 100% !important;
+  }
+  .report-table thead {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    clip: auto !important;
+    overflow: visible !important;
+  }
+  .report-table tbody {
+    display: table-row-group !important;
+  }
+  .report-table tr {
+    display: table-row !important;
+    border: none !important;
+    margin: 0 !important;
+  }
+  .report-table th,
+  .report-table td {
+    display: table-cell !important;
+  }
+  .report-table td::before {
+    display: none !important;
   }
 
   .btn-sm {
@@ -2602,9 +2756,325 @@ tbody td input {
   }
 }
 
+/* Bottom billing footer bar (Total + Add Row / Reset / Generate PDF) */
+.billing-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.billing-footer-bar .total-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.billing-footer-bar .total-preview strong {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.billing-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.billing-footer-actions .btn {
+  height: 40px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.show-mobile-only {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .hide-mobile {
+    display: none !important;
+  }
+
+  .show-mobile-only {
+    display: inline !important;
+  }
+
+  /* Bigger, full-width 3-column quick-action bar with icon + clear label (zero dead zone) */
+  .action-bar-group {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .action-bar-group .btn,
+  .report-quick-btn {
+    width: 100%;
+    min-width: 0;
+    min-height: 58px;
+    height: auto;
+    padding: 10px 6px;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    line-height: 1.25;
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    text-align: center;
+    white-space: normal;
+    margin: 0;
+    border-radius: 10px !important;
+  }
+
+  /* Compact 2-column Patient Details on mobile (~2x shorter!) */
+  .patient-details-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  .patient-details-grid > label:nth-child(1) { grid-column: 1 / -1 !important; grid-row: 1; } /* Patient Name */
+  .patient-details-grid > label:nth-child(2) { grid-column: 1 / 2 !important; grid-row: 2; }  /* Mobile */
+  .patient-details-grid > label:nth-child(5) { grid-column: 2 / 3 !important; grid-row: 2; }  /* Bill Date */
+  .patient-details-grid > label:nth-child(3) { grid-column: 1 / 2 !important; grid-row: 3; }  /* Doctor */
+  .patient-details-grid > label:nth-child(4) { grid-column: 2 / 3 !important; grid-row: 3; }  /* Address */
+
+  .patient-details-grid > label,
+  .payment-details-grid > label {
+    font-size: 11.5px;
+    gap: 4px;
+    margin: 0;
+  }
+
+  .patient-details-grid input,
+  .payment-details-grid input,
+  .payment-details-grid select {
+    height: 36px !important;
+    font-size: 13.5px !important;
+    padding: 0 10px !important;
+  }
+
+  .payment-details-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  .payment-details-grid > label:nth-child(3) {
+    grid-column: 1 / -1; /* Print Paper Size or Paid Amount */
+  }
+
+  .prescription-wrap {
+    margin-top: 10px !important;
+  }
+  .prescription-wrap textarea {
+    min-height: 48px !important;
+    height: 52px;
+    font-size: 13.5px !important;
+    padding: 8px 10px !important;
+  }
+
+  /* Bottom billing bar on mobile: Total row, Add/Reset 50-50, Generate PDF full-width */
+  .billing-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-top: 12px;
+  }
+  .billing-footer-bar .total-preview {
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .billing-footer-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .billing-footer-actions .btn {
+    width: 100%;
+    height: 40px;
+    margin: 0;
+  }
+  .billing-footer-actions .btn-primary {
+    grid-column: 1 / -1;
+    height: 44px;
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+
+  /* Compact Native-App Transaction Cards for Bills & Khata (~3.5x shorter!) */
+  table.bills-table tbody tr {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px 13px;
+    align-items: center;
+  }
+  table.bills-table tbody td {
+    display: block !important;
+    padding: 0 !important;
+    border-top: none !important;
+    min-width: 0;
+  }
+  table.bills-table tbody td::before {
+    display: none !important;
+  }
+  /* Row 1: Bill No (left) + Net Amount (right) */
+  table.bills-table tbody td:nth-child(2) {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 14.5px;
+  }
+  table.bills-table tbody td:nth-child(6) {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Row 2: Patient Name (left) + Payment Badge (right) */
+  table.bills-table tbody td:nth-child(3) {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 13px;
+    color: var(--text);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  table.bills-table tbody td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+  }
+  table.bills-table tbody td:nth-child(5) .status-badge {
+    width: auto !important;
+    display: inline-flex;
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+  /* Row 3: Date (left) + Mobile (right) */
+  table.bills-table tbody td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 3;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  table.bills-table tbody td:nth-child(4) {
+    grid-column: 2;
+    grid-row: 3;
+    text-align: right;
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Row 4: Compact 3-col action pill grid */
+  table.bills-table tbody td:nth-child(7) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: 6px;
+    padding-top: 9px !important;
+    border-top: 1px solid var(--line) !important;
+  }
+  table.bills-table .td-actions {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  table.bills-table .td-actions .btn {
+    width: 100% !important;
+    min-height: 32px !important;
+    height: 32px !important;
+    padding: 0 6px !important;
+    font-size: 12px !important;
+    border-radius: 7px !important;
+  }
+
+  /* Compact Date Filter Bar on mobile */
+  .date-range-bar {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px !important;
+    padding: 10px 12px !important;
+  }
+  .date-range-bar label {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 4px !important;
+    font-size: 11.5px;
+  }
+  .date-range-bar label:first-child {
+    grid-column: 1 / -1;
+  }
+  .date-range-bar select,
+  .date-range-bar input[type="date"] {
+    width: 100% !important;
+    height: 36px !important;
+    font-size: 13px !important;
+  }
+
+  /* Compact generic table action pills (Medicines, Stock-In, Customers) */
+  .td-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+  .td-actions .btn-sm {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    min-height: 32px !important;
+    height: 32px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+  }
+}
+
 @media (max-width: 560px) {
   .kpi-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 12px 13px;
+  }
+
+  .kpi-label {
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .kpi-value {
+    font-size: 18px;
+    margin: 7px 0 3px;
+  }
+
+  .kpi-sub {
+    font-size: 11px;
   }
 }
 

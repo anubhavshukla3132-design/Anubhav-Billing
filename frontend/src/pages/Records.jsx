@@ -26,7 +26,8 @@ import {
   IconStethoscope,
   IconShield,
   IconTable,
-  IconTrendingUp
+  IconTrendingUp,
+  IconDownload
 } from '../components/Icons.jsx';
 import ReturnItemsModal from '../components/ReturnItemsModal.jsx';
 import PurchaseModal from '../components/PurchaseModal.jsx';
@@ -869,7 +870,9 @@ function Records() {
             </button>
             <div style={{ minWidth: 0 }}>
               <h1 className="saas-topbar-title">{headerTitle}</h1>
-              <div className="saas-topbar-sub">{storeMeta.storeName} · {headerSub}</div>
+              <div className="saas-topbar-sub">
+                {storeMeta.storeName}<span className="hide-mobile"> · {headerSub}</span>
+              </div>
             </div>
           </div>
 
@@ -892,24 +895,27 @@ function Records() {
               <div className="action-bar-group">
                 {activeTab === 'analytics' && (
                   <>
-                    <button className="btn btn-sm btn-outline" onClick={() => setZReportOpen(true)}>
-                      <IconFileText size={14} />
-                      <span>Daily Closing Report</span>
+                    <button className="btn btn-sm btn-outline report-quick-btn" onClick={() => setZReportOpen(true)}>
+                      <IconFileText size={16} />
+                      <span className="hide-mobile">Daily Closing Report</span>
+                      <span className="show-mobile-only">Closing</span>
                     </button>
                     <button
-                      className="btn btn-sm btn-outline"
+                      className="btn btn-sm btn-outline report-quick-btn"
                       onClick={() => setReportPreview({ type: 'schedule-h1', from: '', to: '' })}
                     >
-                      <IconShield size={14} />
-                      <span>H1 Medicine Register</span>
+                      <IconShield size={16} />
+                      <span className="hide-mobile">H1 Medicine Register</span>
+                      <span className="show-mobile-only">H1 Register</span>
                     </button>
                     {isOwner && (
                       <button
-                        className="btn btn-sm btn-outline"
+                        className="btn btn-sm btn-outline report-quick-btn"
                         onClick={() => setReportPreview({ type: 'gstr1', from: '', to: '' })}
                       >
-                        <IconTable size={14} />
-                        <span>GST Report (For CA)</span>
+                        <IconTable size={16} />
+                        <span className="hide-mobile">GST Report (For CA)</span>
+                        <span className="show-mobile-only">GST Report</span>
                       </button>
                     )}
                   </>
@@ -918,29 +924,33 @@ function Records() {
                 {activeTab === 'invoices' && (
                   <>
                     <button
-                      className="btn btn-sm btn-outline"
+                      className="btn btn-sm btn-outline report-quick-btn"
                       onClick={() =>
                         downloadAuthenticatedFile('/api/export/bills', 'MedBill_Pro_Invoices.csv').catch(
                           (e) => toast.error(e.message)
                         )
                       }
                     >
-                      Download Bills CSV
+                      <IconDownload size={16} />
+                      <span className="hide-mobile">Download Bills CSV</span>
+                      <span className="show-mobile-only">Bills CSV</span>
                     </button>
                     <button
-                      className="btn btn-sm btn-outline"
+                      className="btn btn-sm btn-outline report-quick-btn"
                       onClick={() => setReportPreview({ type: 'schedule-h1', from: billFromDate, to: billToDate })}
                     >
-                      <IconShield size={14} />
-                      <span>H1 Medicine Register</span>
+                      <IconShield size={16} />
+                      <span className="hide-mobile">H1 Medicine Register</span>
+                      <span className="show-mobile-only">H1 Register</span>
                     </button>
                     {isOwner && (
                       <button
-                        className="btn btn-sm btn-outline"
+                        className="btn btn-sm btn-outline report-quick-btn"
                         onClick={() => setReportPreview({ type: 'gstr1', from: billFromDate, to: billToDate })}
                       >
-                        <IconTable size={14} />
-                        <span>GST Report (For CA)</span>
+                        <IconTable size={16} />
+                        <span className="hide-mobile">GST Report (For CA)</span>
+                        <span className="show-mobile-only">GST Report</span>
                       </button>
                     )}
                   </>
@@ -1209,7 +1219,7 @@ function Records() {
                                 <div key={doc._id} className="panel-row">
                                   <span className="panel-row-name">{doc._id}</span>
                                   <span className="panel-row-meta">
-                                    {doc.prescriptions} bills · <strong>₹{Number(doc.revenue).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
+                                    {doc.prescriptions} {doc.prescriptions === 1 ? 'bill' : 'bills'} · <strong>₹{Number(doc.revenue).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
                                   </span>
                                 </div>
                               ))}
@@ -1297,33 +1307,23 @@ function Records() {
                             </h3>
                           </div>
                           {analytics.recentBills && analytics.recentBills.length > 0 ? (
-                            <div className="table-wrap" style={{ border: 'none', boxShadow: 'none', background: 'transparent' }}>
-                              <table style={{ minWidth: '100%' }}>
-                                <thead>
-                                  <tr>
-                                    <th style={{ background: 'transparent' }}>Bill No</th>
-                                    <th style={{ background: 'transparent' }}>Patient</th>
-                                    <th style={{ background: 'transparent' }}>Mode</th>
-                                    <th style={{ background: 'transparent' }}>Amount</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {analytics.recentBills.map((b) => (
-                                    <tr key={b._id}>
-                                      <td data-label="Bill No">{b.billNo}</td>
-                                      <td data-label="Patient">{b.patientName || 'Walk-in'}</td>
-                                      <td data-label="Mode">
-                                        <span className={`status-badge ${(b.paymentStatus || 'Paid') === 'Paid' ? 'paid' : 'pending'}`}>
-                                          {b.paymentMode || 'Cash'}
-                                        </span>
-                                      </td>
-                                      <td data-label="Amount" className="amount-positive">
-                                        ₹ {Number(b.finalTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                            <div className="panel-list">
+                              {analytics.recentBills.map((b) => (
+                                <div key={b._id} className="panel-row">
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div className="panel-row-name">{b.patientName || 'Walk-in'}</div>
+                                    <div style={{ fontSize: '11.5px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{b.billNo}</span>
+                                      <span className={`status-badge ${(b.paymentStatus || 'Paid') === 'Paid' ? 'paid' : 'pending'}`} style={{ fontSize: '10px', padding: '1px 6px' }}>
+                                        {b.paymentMode || 'Cash'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className="panel-row-meta amount-positive">
+                                    ₹{Number(b.finalTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           ) : (
                             <EmptyState type="invoices" title="No transactions yet" message="Bills will appear here once created." />
@@ -1338,25 +1338,13 @@ function Records() {
                             </h3>
                           </div>
                           {analytics.topMedicines && analytics.topMedicines.length > 0 ? (
-                            <div className="table-wrap" style={{ border: 'none', boxShadow: 'none', background: 'transparent' }}>
-                              <table style={{ minWidth: '100%' }}>
-                                <thead>
-                                  <tr>
-                                    <th style={{ background: 'transparent' }}>Medicine</th>
-                                    <th style={{ background: 'transparent' }}>Units Sold</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {analytics.topMedicines.map((m, i) => (
-                                    <tr key={i}>
-                                      <td data-label="Medicine"><strong>{m._id || 'Unknown'}</strong></td>
-                                      <td data-label="Units Sold" style={{ color: '#2563eb', fontWeight: 600 }}>
-                                        {m.totalSold} Units
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                            <div className="panel-list">
+                              {analytics.topMedicines.map((m, i) => (
+                                <div key={i} className="panel-row">
+                                  <span className="panel-row-name">{m._id || 'Unknown'}</span>
+                                  <span className="badge-subtle neutral">{m.totalSold} units</span>
+                                </div>
+                              ))}
                             </div>
                           ) : (
                             <EmptyState type="medicines" title="No sales data" message="Start billing to see top medicines." />
@@ -1380,7 +1368,7 @@ function Records() {
                   />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table>
+                    <table className="bills-table">
                       <thead>
                         <tr>
                           <th>Date</th>
@@ -1432,7 +1420,9 @@ function Records() {
                                   </div>
                                 )}
                               </td>
-                              <td data-label="Net Amount">₹ {netTotal.toFixed(2)}</td>
+                              <td data-label="Net Amount">
+                                <strong>₹ {netTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                              </td>
                               <td data-label="Actions">
                                 <div className="td-actions">
                                   <button
@@ -1517,7 +1507,7 @@ function Records() {
                   <EmptyState type="medicines" title="No medicines found" message="Add medicines or adjust your filter." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table>
+                    <table className="bills-table">
                       <thead>
                         <tr>
                           <th>Name / Schedule</th>
@@ -1585,7 +1575,7 @@ function Records() {
                   <EmptyState type="medicines" title="No stock-in purchases yet" message="Add distributor purchase bills to track cost price & profit margins." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table>
+                    <table className="bills-table">
                       <thead>
                         <tr>
                           <th>Date</th>
@@ -1629,7 +1619,7 @@ function Records() {
                   <EmptyState type="patients" title="No patients found" message="Patients will appear here after billing." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table>
+                    <table className="bills-table">
                       <thead>
                         <tr>
                           <th>Patient Name</th>

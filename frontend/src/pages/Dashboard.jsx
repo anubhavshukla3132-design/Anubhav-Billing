@@ -783,7 +783,7 @@ function Dashboard() {
                 <h2>Patient Details</h2>
               </div>
             </div>
-            <div className="grid grid-3 patient-grid">
+            <div className="grid grid-3 patient-grid patient-details-grid">
               <label style={{ position: 'relative' }}>
                 Patient Name (Type to search existing)
                 <input
@@ -841,7 +841,7 @@ function Dashboard() {
               </label>
             </div>
 
-            <div className="grid grid-3" style={{ marginTop: '14px' }}>
+            <div className="grid grid-3 payment-details-grid" style={{ marginTop: '12px' }}>
               <label>
                 Payment Mode
                 <select
@@ -942,40 +942,6 @@ function Dashboard() {
                   </span>
                 </div>
               </div>
-              <div className="actions">
-                {pdfUrl ? (
-                  <>
-                    <button className="btn btn-primary" onClick={() => setShowPdfPopup(true)}>
-                      Show Document
-                    </button>
-                    <button className="btn btn-muted" onClick={() => handleReset(true)}>
-                      New Bill
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="btn"
-                      onClick={addRow}
-                      disabled={items.length >= MAX_BILL_ITEMS}
-                      title={items.length >= MAX_BILL_ITEMS ? `Max ${MAX_BILL_ITEMS} rows reached` : 'Add medicine row (F4)'}
-                    >
-                      + Add Row
-                    </button>
-                    <button className="btn btn-muted" onClick={() => handleReset(false)}>
-                      Reset
-                    </button>
-                    <button
-                      className="btn btn-primary"
-                      id="generateBtn"
-                      onClick={requestGenerate}
-                      disabled={generating}
-                    >
-                      {generating ? 'Generating...' : `Generate ${printFormat === 'thermal' ? 'Thermal' : 'A4'} PDF`}
-                    </button>
-                  </>
-                )}
-              </div>
             </div>
 
             <div className="table-wrap billing-table-wrap">
@@ -1004,7 +970,7 @@ function Dashboard() {
 
                     return (
                       <tr key={idx}>
-                        <td className="center row-no" data-label="Sno">
+                        <td className="center row-no" data-label="Item">
                           {idx + 1}
                         </td>
                         <td data-label="Product Name" style={{ position: 'relative' }}>
@@ -1166,7 +1132,7 @@ function Dashboard() {
                             onChange={(e) => updateItem(idx, 'amount', e.target.value)}
                           />
                         </td>
-                        <td data-label="Action">
+                        <td data-label="Action" className="billing-row-action">
                           <button className="btn btn-sm btn-danger" type="button" onClick={() => removeRow(idx)}>
                             Remove
                           </button>
@@ -1178,9 +1144,47 @@ function Dashboard() {
               </table>
             </div>
 
-            <div className="total-preview">
-              <span>Computed Total:</span>
-              <strong id="computedTotal">₹ {summary.netTotal.toFixed(2)}</strong>
+            <div className="billing-footer-bar">
+              <div className="total-preview">
+                <span>Computed Total</span>
+                <strong id="computedTotal">₹ {summary.netTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </div>
+              <div className="billing-footer-actions">
+                {pdfUrl ? (
+                  <>
+                    <button className="btn btn-primary" onClick={() => setShowPdfPopup(true)}>
+                      Show Document
+                    </button>
+                    <button className="btn btn-outline" onClick={() => handleReset(true)}>
+                      New Bill
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      className="btn btn-outline"
+                      type="button"
+                      onClick={addRow}
+                      disabled={items.length >= MAX_BILL_ITEMS}
+                      title={items.length >= MAX_BILL_ITEMS ? `Max ${MAX_BILL_ITEMS} rows reached` : 'Add medicine row (F4)'}
+                    >
+                      + Add Row
+                    </button>
+                    <button className="btn btn-outline" type="button" onClick={() => handleReset(false)}>
+                      Reset
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      id="generateBtn"
+                      type="button"
+                      onClick={requestGenerate}
+                      disabled={generating}
+                    >
+                      {generating ? 'Generating...' : `Generate ${printFormat === 'thermal' ? 'Thermal' : 'A4'} PDF`}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </section>
         </div>
