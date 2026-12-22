@@ -5,6 +5,54 @@ const { escapeRegex, round2, unitsPerPack } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
 const { invalidateAnalyticsCache } = require('../utils/appCache');
 
+// Get unique doctor names from past bills for autocomplete (deduped case-insensitively)
+const doctorSearchCache = new Map();
+const DOCTOR_CACHE_TTL_MS = 30 * 1000;
+
+exports.searchDoctors = async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const cacheKey = q.toLowerCase();
+    const cached = doctorSearchCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < DOCTOR_CACHE_TTL_MS) {
+      return res.json(cached.data);
+    }
+
+    const match = {
+      doctorName: { $exists: true, $type: 'string', $ne: '' }
+    };
+    if (q) {
+      match.doctorName = { $regex: escapeRegex(q), $options: 'i' };
+    }
+
+    const results = await Bill.aggregate([
+      { $match: match },
+      { $project: { _id: 0, raw: { $trim: { input: '$doctorName' } } } },
+      { $match: { raw: { $nin: ['', '-', 'N/A', 'n/a', 'Dr', 'dr', 'DR', 'Dr.', 'dr.'] } } },
+      {
+        $group: {
+          _id: { $toLower: '$raw' },
+          name: { $first: '$raw' },
+          count: { $sum: 1 }
+        }
+      },
+      { $sort: { count: -1, name: 1 } },
+      { $limit: 10 },
+      { $project: { _id: 0, name: 1, count: 1 } }
+    ]);
+
+    if (doctorSearchCache.size >= 50) {
+      const oldestKey = doctorSearchCache.keys().next().value;
+      doctorSearchCache.delete(oldestKey);
+    }
+    doctorSearchCache.set(cacheKey, { data: results, ts: Date.now() });
+    return res.json(results);
+  } catch (error) {
+    console.error('Error searching doctors:', error);
+    return res.status(500).json({ error: 'Failed to search doctors' });
+  }
+};
+
 // Get all bills with search, Khata filter, date & status filtering, and DB pagination
 exports.getBills = async (req, res) => {
   try {
@@ -287,6 +335,7 @@ exports.deleteBill = async (req, res) => {
     }
 
     invalidateAnalyticsCache();
+    doctorSearchCache.clear();
 
     await logAudit({
       req,

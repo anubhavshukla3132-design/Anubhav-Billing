@@ -105,6 +105,9 @@ function Dashboard() {
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState({});
   const [patientSuggestions, setPatientSuggestions] = useState([]);
   const [showPatientDropdown, setShowPatientDropdown] = useState(false);
+  const [doctorSuggestions, setDoctorSuggestions] = useState([]);
+  const [showDoctorDropdown, setShowDoctorDropdown] = useState(false);
+  const [activeDoctorIdx, setActiveDoctorIdx] = useState(0);
   const [pdfUrl, setPdfUrl] = useState(null);
   const [pdfBlob, setPdfBlob] = useState(null);
   const [showPdfPopup, setShowPdfPopup] = useState(false);
@@ -115,6 +118,8 @@ function Dashboard() {
   const medSearchControllers = useRef({});
   const medSearchCache = useRef(new Map());
   const patSearchTimer = useRef(null);
+  const docSearchTimer = useRef(null);
+  const docSearchController = useRef(null);
   const pdfUrlRef = useRef(null);
 
   useEffect(() => {
@@ -292,6 +297,64 @@ function Dashboard() {
     }));
     setPatientSuggestions([]);
     setShowPatientDropdown(false);
+  };
+
+  const fetchDoctorSuggestions = (query) => {
+    if (docSearchTimer.current) clearTimeout(docSearchTimer.current);
+    if (docSearchController.current) {
+      docSearchController.current.abort();
+      docSearchController.current = null;
+    }
+
+    docSearchTimer.current = setTimeout(async () => {
+      const controller = new AbortController();
+      docSearchController.current = controller;
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/bills/doctors?q=${encodeURIComponent(String(query || '').trim())}`,
+          { credentials: 'include', signal: controller.signal }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          setDoctorSuggestions(Array.isArray(data) ? data : []);
+          setActiveDoctorIdx(0);
+          setShowDoctorDropdown(Array.isArray(data) && data.length > 0);
+        }
+      } catch (e) {
+        if (e.name !== 'AbortError') {
+          setDoctorSuggestions([]);
+        }
+      }
+    }, 140);
+  };
+
+  const handleDoctorQuery = (val) => {
+    updateForm('doctorName', val);
+    fetchDoctorSuggestions(val);
+  };
+
+  const selectDoctor = (doctor) => {
+    updateForm('doctorName', doctor.name);
+    setDoctorSuggestions([]);
+    setShowDoctorDropdown(false);
+  };
+
+  const handleDoctorKeyDown = (e) => {
+    if (!showDoctorDropdown || doctorSuggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveDoctorIdx((prev) => (prev + 1) % doctorSuggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveDoctorIdx((prev) => (prev - 1 + doctorSuggestions.length) % doctorSuggestions.length);
+    } else if (e.key === 'Escape') {
+      setShowDoctorDropdown(false);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      if (doctorSuggestions[activeDoctorIdx]) {
+        if (e.key === 'Enter') e.preventDefault();
+        selectDoctor(doctorSuggestions[activeDoctorIdx]);
+      }
+    }
   };
 
   const updateItem = (index, field, value) => {
@@ -589,6 +652,8 @@ function Dashboard() {
         setShowPdfPopup(false);
         setShowConfirmGenerate(false);
         setSuggestions({});
+        setShowPatientDropdown(false);
+        setShowDoctorDropdown(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -815,13 +880,33 @@ function Dashboard() {
                   placeholder="10 digit mobile"
                 />
               </label>
-              <label>
+              <label style={{ position: 'relative' }}>
                 Doctor Name
                 <input
                   value={form.doctorName}
-                  onChange={(e) => updateForm('doctorName', e.target.value)}
+                  autoComplete="off"
+                  onFocus={() => fetchDoctorSuggestions(form.doctorName)}
+                  onChange={(e) => handleDoctorQuery(e.target.value)}
+                  onKeyDown={handleDoctorKeyDown}
+                  onBlur={() => setTimeout(() => setShowDoctorDropdown(false), 180)}
                   placeholder="Dr. Name"
                 />
+                {showDoctorDropdown && doctorSuggestions.length > 0 && (
+                  <div className="autocomplete-dropdown">
+                    {doctorSuggestions.map((d, dIdx) => (
+                      <div
+                        key={d.name}
+                        className={`autocomplete-item ${activeDoctorIdx === dIdx ? 'active' : ''}`}
+                        onMouseDown={() => selectDoctor(d)}
+                      >
+                        <strong>{d.name}</strong>
+                        <span className="autocomplete-meta">
+                          {d.count} {d.count === 1 ? 'bill' : 'bills'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </label>
               <label className="span-2">
                 Patient Address

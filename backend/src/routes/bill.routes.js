@@ -5,6 +5,7 @@ const { downloadSavedBillPdf } = require('../controllers/pdf.controller');
 const { requireRole } = require('../middleware/auth.middleware');
 
 router.get('/', billController.getBills);
+router.get('/doctors', billController.searchDoctors);
 router.get('/:id', billController.getBillById);
 router.get('/:id/pdf', downloadSavedBillPdf);
 router.patch('/:id/payment', billController.updateBillPayment);
