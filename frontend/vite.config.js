@@ -11,7 +11,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['Anubhav.png', 'icons/icon-192.png', 'icons/icon-512.png'],
+      includeAssets: ['logo.png', 'icons/icon-192.png', 'icons/icon-512.png'],
       devOptions: {
         enabled: false,
         type: 'module' // keep available to flip on later without HMR issues

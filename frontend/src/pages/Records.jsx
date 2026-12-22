@@ -4,9 +4,30 @@ import { useToast } from '../components/Toast.jsx';
 import CountUp from '../components/CountUp.jsx';
 import { SkeletonTable, SkeletonCard } from '../components/Skeleton.jsx';
 import EmptyState from '../components/EmptyState.jsx';
-import CommandPalette from '../components/CommandPalette.jsx';
 import ZReportModal from '../components/ZReportModal.jsx';
 import ReportPreviewModal from '../components/ReportPreviewModal.jsx';
+import {
+  IconBarChart,
+  IconFileText,
+  IconReceipt,
+  IconWallet,
+  IconUsers,
+  IconPill,
+  IconPackage,
+  IconSettings,
+  IconPlus,
+  IconSun,
+  IconMoon,
+  IconLogOut,
+  IconPanelLeft,
+  IconPanelLeftClose,
+  IconAlertTriangle,
+  IconClock,
+  IconStethoscope,
+  IconShield,
+  IconTable,
+  IconTrendingUp
+} from '../components/Icons.jsx';
 import ReturnItemsModal from '../components/ReturnItemsModal.jsx';
 import PurchaseModal from '../components/PurchaseModal.jsx';
 import KhataCollectModal from '../components/KhataCollectModal.jsx';
@@ -44,22 +65,34 @@ function Records() {
   const { dark, toggle: toggleDark } = useDarkMode();
   const [activeTab, setActiveTab] = useState('analytics');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('medbill-sidebar-collapsed') === 'true';
+    } catch (_e) {
+      return false;
+    }
+  });
   const [currentUser, setCurrentUser] = useState({ role: 'owner', name: 'Administrator', username: 'admin' });
   const isOwner = (currentUser?.role || 'owner') === 'owner';
 
-  const [cmdOpen, setCmdOpen] = useState(false);
   const [zReportOpen, setZReportOpen] = useState(false);
   const [reportPreview, setReportPreview] = useState(null);
   const [returnBillTarget, setReturnBillTarget] = useState(null);
   const [collectBillTarget, setCollectBillTarget] = useState(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
 
-  const [storeMeta, setStoreMeta] = useState({
-    appBrandName: 'MedBill Pro',
-    storeName: 'KRISHNA MEDICAL STORE',
-    storeLogo: '',
-    planName: 'PRO COMMERCIAL',
-    upiId: ''
+  const [storeMeta, setStoreMeta] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('medbill_store_meta');
+      if (saved) return JSON.parse(saved);
+    } catch (_e) {}
+    return {
+      appBrandName: 'MedBill Pro',
+      storeName: 'KRISHNA MEDICAL STORE',
+      storeLogo: '',
+      planName: 'PRO COMMERCIAL',
+      upiId: ''
+    };
   });
 
   useEffect(() => {
@@ -70,6 +103,9 @@ function Records() {
           fetch(`${API_BASE}/api/settings`, { credentials: 'include' })
         ]);
         if (meRes.status === 401) {
+          sessionStorage.removeItem('medbill_analytics_owner');
+          sessionStorage.removeItem('medbill_analytics_staff');
+          sessionStorage.removeItem('medbill_store_meta');
           navigate('/login', { replace: true });
           return;
         }
@@ -81,19 +117,29 @@ function Records() {
           const s = await setRes.json();
           setStoreMeta(s);
           setSettingsForm(s);
+          try {
+            const { storeLogo, ...lite } = s;
+            sessionStorage.setItem('medbill_store_meta', JSON.stringify(lite));
+          } catch (_e) {}
         }
       } catch (_e) {}
     }
     initUser();
   }, [navigate]);
 
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('medbill-sidebar-collapsed', String(next));
+      } catch (_e) {}
+      return next;
+    });
+  };
+
   useEffect(() => {
     const onKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCmdOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        setCmdOpen(false);
+      if (e.key === 'Escape') {
         setSidebarOpen(false);
         setPdfConfirmTarget(null);
       }
@@ -426,15 +472,37 @@ function Records() {
     }
   };
 
-  // --- Analytics State ---
-  const [analytics, setAnalytics] = useState(null);
+  // --- Analytics State (stale-while-revalidate for 0ms dashboard switches) ---
+  const [analytics, setAnalytics] = useState(() => {
+    try {
+      const saved =
+        sessionStorage.getItem('medbill_analytics_owner') ||
+        sessionStorage.getItem('medbill_analytics_staff');
+      return saved ? JSON.parse(saved) : null;
+    } catch (_e) {
+      return null;
+    }
+  });
   const [anLoading, setAnLoading] = useState(false);
 
   const fetchAnalytics = async () => {
-    setAnLoading(true);
+    if (!analytics) setAnLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/analytics`, { credentials: 'include' });
-      if (res.ok) setAnalytics(await res.json());
+      if (res.status === 401) {
+        sessionStorage.removeItem('medbill_analytics_owner');
+        sessionStorage.removeItem('medbill_analytics_staff');
+        navigate('/login', { replace: true });
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setAnalytics(data);
+        try {
+          const key = data.role === 'owner' ? 'medbill_analytics_owner' : 'medbill_analytics_staff';
+          sessionStorage.setItem(key, JSON.stringify(data));
+        } catch (_e) {}
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -657,23 +725,16 @@ function Records() {
     try {
       await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' });
     } catch (_e) {}
+    sessionStorage.removeItem('medbill_analytics_owner');
+    sessionStorage.removeItem('medbill_analytics_staff');
+    sessionStorage.removeItem('medbill_store_meta');
     navigate('/login', { replace: true });
   };
 
-  const handleCommandNavigate = (tab, queryText = '') => {
-    setSelectedPatient(null);
-    setSidebarOpen(false);
-    setActiveTab(tab);
-    if (tab === 'invoices' && queryText) {
-      setSearch(queryText);
-      setBillPage(1);
-    } else if (tab === 'medicines' && queryText) {
-      setMedSearch(queryText);
-      setMedPage(1);
-    } else if (tab === 'patients' && queryText) {
-      setPatSearch(queryText);
-      setPatPage(1);
-    }
+  const startNewBill = () => {
+    sessionStorage.removeItem('invoice_form');
+    sessionStorage.removeItem('invoice_items');
+    navigate('/billing');
   };
 
   const selectTab = (tab) => {
@@ -686,23 +747,23 @@ function Records() {
   const maxDailySales = (analytics?.dailySales || []).reduce((max, d) => Math.max(max, Number(d.total) || 0), 0);
 
   const pageTitles = {
-    analytics: ['Business Overview', 'Real-time sales, profit margins & stock intelligence'],
-    invoices: ['Saved Invoices', 'Search, print A4/80mm, process returns & export GST'],
-    khata: ['Khata & Udhaar Ledger', 'Track pending dues, collect installments & send WhatsApp reminders'],
-    medicines: ['Medicine Inventory', 'Multi-batch stock, expiry monitoring & Schedule H/H1 compliance'],
-    purchases: ['Distributor Stock-In', 'Record wholesale invoices & cost rates for profit tracking'],
-    patients: ['Patient CRM', 'Lifetime value, dues & prescription history'],
-    settings: ['White-Label & Admin', 'Store branding, invoice themes, staff roles, audit log & backups']
+    analytics: ['Dashboard', "Today's sales, profit, and stock alerts"],
+    invoices: ['Bills & Returns', 'View past bills, reprint PDF, or return medicines'],
+    khata: ['Due Payments (Khata)', 'See unpaid bills, collect money, and send reminders'],
+    medicines: ['Medicines & Stock', 'Manage stock quantity, batch, expiry dates, and H1 drugs'],
+    purchases: ['Purchase / Add Stock', 'Enter supplier bills to add stock and purchase price'],
+    patients: ['Customers / Patients', 'See customer bill history and pending dues'],
+    settings: ['Store Settings & Staff', 'Store info, bill design, staff accounts, and backups']
   };
 
   const [headerTitle, headerSub] = pageTitles[activeTab] || pageTitles.analytics;
 
   return (
-    <div className="saas-shell">
+    <div className={`saas-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <div className={`sidebar-backdrop ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
 
-      {/* Left SaaS Sidebar */}
-      <aside className={`saas-sidebar ${sidebarOpen ? 'open' : ''}`}>
+      {/* Left Sidebar (Collapsible on Desktop, Drawer on Mobile) */}
+      <aside className={`saas-sidebar ${sidebarOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
           <img
             src={storeMeta.storeLogo || '/icons/icon-192.png'}
@@ -711,52 +772,61 @@ function Records() {
           />
           <div className="sidebar-brand-text">
             <div className="sidebar-brand-title">{storeMeta.appBrandName || 'MedBill Pro'}</div>
-            <span className="sidebar-plan-badge">{storeMeta.planName || 'PRO COMMERCIAL'}</span>
+            <div className="sidebar-brand-meta">{storeMeta.storeName || 'Pharmacy POS'}</div>
           </div>
+          <button
+            type="button"
+            className="icon-btn sidebar-collapse-btn"
+            onClick={() => {
+              if (window.innerWidth <= 980) setSidebarOpen(false);
+              else toggleSidebarCollapse();
+            }}
+            title="Hide sidebar"
+            aria-label="Hide sidebar"
+          >
+            <IconPanelLeftClose size={16} />
+          </button>
         </div>
 
-        <button
-          className="sidebar-new-bill-btn"
-          onClick={() => {
-            sessionStorage.removeItem('invoice_form');
-            sessionStorage.removeItem('invoice_items');
-            navigate('/billing');
-          }}
-        >
-          <span>+</span> New Bill (POS)
-        </button>
-
         <nav className="sidebar-nav">
-          <div className="sidebar-section-label">Overview</div>
+          <div className="sidebar-section-label">Summary</div>
           <button className={`sidebar-nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => selectTab('analytics')}>
-            📊 Analytics &amp; Profit
+            <IconBarChart size={16} />
+            <span>Dashboard</span>
           </button>
           <button className="sidebar-nav-item" onClick={() => { setZReportOpen(true); setSidebarOpen(false); }}>
-            📋 Day-End Z-Report
+            <IconFileText size={16} />
+            <span>Daily Closing Report</span>
           </button>
 
-          <div className="sidebar-section-label">Billing &amp; CRM</div>
+          <div className="sidebar-section-label">Billing</div>
           <button className={`sidebar-nav-item ${activeTab === 'invoices' ? 'active' : ''}`} onClick={() => selectTab('invoices')}>
-            🧾 Invoices &amp; Returns
+            <IconReceipt size={16} />
+            <span>Bills &amp; Returns</span>
           </button>
           <button className={`sidebar-nav-item ${activeTab === 'khata' ? 'active' : ''}`} onClick={() => selectTab('khata')}>
-            💳 Khata / Udhaar Dues
+            <IconWallet size={16} />
+            <span>Due Payments (Khata)</span>
           </button>
           <button className={`sidebar-nav-item ${activeTab === 'patients' ? 'active' : ''}`} onClick={() => selectTab('patients')}>
-            👤 Patient History
+            <IconUsers size={16} />
+            <span>Customers</span>
           </button>
 
-          <div className="sidebar-section-label">Inventory</div>
+          <div className="sidebar-section-label">Stock</div>
           <button className={`sidebar-nav-item ${activeTab === 'medicines' ? 'active' : ''}`} onClick={() => selectTab('medicines')}>
-            💊 Medicines &amp; H1
+            <IconPill size={16} />
+            <span>Medicines &amp; Stock</span>
           </button>
           <button className={`sidebar-nav-item ${activeTab === 'purchases' ? 'active' : ''}`} onClick={() => selectTab('purchases')}>
-            📦 Stock-In (Purchase)
+            <IconPackage size={16} />
+            <span>Purchase / Add Stock</span>
           </button>
 
-          <div className="sidebar-section-label">Administration</div>
+          <div className="sidebar-section-label">Settings</div>
           <button className={`sidebar-nav-item ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => selectTab('settings')}>
-            ⚙️ Branding &amp; Staff
+            <IconSettings size={16} />
+            <span>Store Settings &amp; Staff</span>
           </button>
         </nav>
 
@@ -766,69 +836,80 @@ function Records() {
               {(currentUser.name || currentUser.username || 'A').charAt(0).toUpperCase()}
             </div>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div className="sidebar-user-name">
                 {currentUser.name || currentUser.username}
               </div>
-              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                {isOwner ? '👑 Store Owner' : '👤 Counter Staff'}
+              <div className="sidebar-user-role">
+                {isOwner ? 'Owner' : 'Staff'}
               </div>
             </div>
-            <button
-              className={`dark-mode-toggle ${dark ? 'active' : ''}`}
-              onClick={toggleDark}
-              title={dark ? 'Light Mode' : 'Dark Mode'}
-            >
-              <span className="toggle-knob">{dark ? '🌙' : '☀️'}</span>
-            </button>
           </div>
-          <button className="btn btn-sm btn-muted" style={{ width: '100%' }} onClick={handleLogout}>
-            Sign Out
+          <button type="button" className="sidebar-signout-btn" onClick={handleLogout}>
+            <IconLogOut size={15} />
+            <span>Sign out</span>
           </button>
         </div>
       </aside>
 
-      {/* Main SaaS Workspace */}
+      {/* Main Workspace */}
       <div className="saas-main">
         <header className="saas-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Menu">
-              ☰
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+            <button
+              type="button"
+              className={`icon-btn topbar-panel-btn ${sidebarCollapsed ? 'show-desktop' : ''}`}
+              onClick={() => {
+                if (window.innerWidth <= 980) setSidebarOpen(true);
+                else toggleSidebarCollapse();
+              }}
+              title={sidebarCollapsed ? 'Show sidebar' : 'Menu'}
+              aria-label={sidebarCollapsed ? 'Show sidebar' : 'Menu'}
+            >
+              <IconPanelLeft size={16} />
             </button>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <h1 className="saas-topbar-title">{headerTitle}</h1>
-              <div className="saas-topbar-sub">{storeMeta.storeName} • {headerSub}</div>
+              <div className="saas-topbar-sub">{storeMeta.storeName} · {headerSub}</div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <button className="cmd-trigger-btn" onClick={() => setCmdOpen(true)}>
-              <span>🔍 Quick Jump...</span>
-              <kbd style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '5px', background: 'rgba(148,163,184,0.2)' }}>⌘K</kbd>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleDark}
+              title={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label="Toggle theme"
+            >
+              {dark ? <IconSun size={15} /> : <IconMoon size={15} />}
             </button>
           </div>
         </header>
 
-        <main className="container" style={{ marginTop: '18px' }}>
-          <section className="card">
-            <div className="section-head" style={{ marginBottom: '12px' }}>
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <main className="container workspace-container">
+          <section className="card workspace-card">
+            <div className="section-head" style={{ marginBottom: '16px' }}>
+              <div className="action-bar-group">
                 {activeTab === 'analytics' && (
                   <>
-                    <button className="btn btn-sm btn-primary" onClick={() => setZReportOpen(true)}>
-                      📋 Day-End Z-Report
+                    <button className="btn btn-sm btn-outline" onClick={() => setZReportOpen(true)}>
+                      <IconFileText size={14} />
+                      <span>Daily Closing Report</span>
                     </button>
                     <button
-                      className="btn btn-sm btn-muted"
+                      className="btn btn-sm btn-outline"
                       onClick={() => setReportPreview({ type: 'schedule-h1', from: '', to: '' })}
                     >
-                      🏥 Schedule H1 Register CSV
+                      <IconShield size={14} />
+                      <span>H1 Medicine Register</span>
                     </button>
                     {isOwner && (
                       <button
-                        className="btn btn-sm btn-muted"
+                        className="btn btn-sm btn-outline"
                         onClick={() => setReportPreview({ type: 'gstr1', from: '', to: '' })}
                       >
-                        📊 Export GSTR-1 (CA)
+                        <IconTable size={14} />
+                        <span>GST Report (For CA)</span>
                       </button>
                     )}
                   </>
@@ -837,27 +918,29 @@ function Records() {
                 {activeTab === 'invoices' && (
                   <>
                     <button
-                      className="btn btn-sm btn-muted"
+                      className="btn btn-sm btn-outline"
                       onClick={() =>
-                        downloadAuthenticatedFile('/api/export/bills', 'Billing_Invoices.csv').catch(
+                        downloadAuthenticatedFile('/api/export/bills', 'MedBill_Pro_Invoices.csv').catch(
                           (e) => toast.error(e.message)
                         )
                       }
                     >
-                      ↓ Export Bills CSV
+                      Download Bills CSV
                     </button>
                     <button
-                      className="btn btn-sm btn-muted"
+                      className="btn btn-sm btn-outline"
                       onClick={() => setReportPreview({ type: 'schedule-h1', from: billFromDate, to: billToDate })}
                     >
-                      🏥 Schedule H1 CSV
+                      <IconShield size={14} />
+                      <span>H1 Medicine Register</span>
                     </button>
                     {isOwner && (
                       <button
-                        className="btn btn-sm btn-muted"
+                        className="btn btn-sm btn-outline"
                         onClick={() => setReportPreview({ type: 'gstr1', from: billFromDate, to: billToDate })}
                       >
-                        📊 Export GSTR-1 CSV
+                        <IconTable size={14} />
+                        <span>GST Report (For CA)</span>
                       </button>
                     )}
                   </>
@@ -868,15 +951,15 @@ function Records() {
                     <button
                       className="btn btn-sm btn-muted"
                       onClick={() =>
-                        downloadAuthenticatedFile('/api/export/medicines', 'Inventory_Export.csv').catch(
+                        downloadAuthenticatedFile('/api/export/medicines', 'MedBill_Pro_Inventory.csv').catch(
                           (e) => toast.error(e.message)
                         )
                       }
                     >
-                      ↓ Export CSV
+                      Download Stock CSV
                     </button>
                     <button className="btn btn-sm btn-muted" onClick={() => setImportModalOpen(true)}>
-                      ↑ Bulk Import CSV
+                      Import CSV
                     </button>
                     <button
                       className="btn btn-sm btn-primary"
@@ -913,7 +996,7 @@ function Records() {
                   {activeTab === 'invoices' || activeTab === 'khata' ? (
                     <input
                       type="text"
-                      placeholder="🔍 Search bill no, patient name or mobile..."
+                      placeholder="Search bill no, customer name, or mobile..."
                       value={search}
                       onChange={(e) => { setSearch(e.target.value); setBillPage(1); }}
                       className="search-input"
@@ -921,7 +1004,7 @@ function Records() {
                   ) : activeTab === 'patients' ? (
                     <input
                       type="text"
-                      placeholder="🔍 Search patient name or mobile..."
+                      placeholder="Search customer name or mobile..."
                       value={patSearch}
                       onChange={(e) => { setPatSearch(e.target.value); setPatPage(1); }}
                       className="search-input"
@@ -929,7 +1012,7 @@ function Records() {
                   ) : activeTab === 'purchases' ? (
                     <input
                       type="text"
-                      placeholder="🔍 Search supplier or invoice no..."
+                      placeholder="Search supplier or bill no..."
                       value={purSearch}
                       onChange={(e) => setPurSearch(e.target.value)}
                       className="search-input"
@@ -937,7 +1020,7 @@ function Records() {
                   ) : (
                     <input
                       type="text"
-                      placeholder="🔍 Search medicine, batch, barcode, or HSN..."
+                      placeholder="Search medicine, batch, barcode, or HSN..."
                       value={medSearch}
                       onChange={(e) => { setMedSearch(e.target.value); setMedPage(1); }}
                       className="search-input"
@@ -985,10 +1068,10 @@ function Records() {
               <div className="filter-pills">
                 {[
                   { key: 'all', label: `All Stock (${medTotal})` },
-                  { key: 'low_stock', label: '🚨 Low Stock (<20)' },
-                  { key: 'expiring', label: '⚠️ Expiring Soon' },
-                  { key: 'expired', label: '⛔ Expired' },
-                  { key: 'schedule_h1', label: '🏥 Schedule H / H1 / X' }
+                  { key: 'low_stock', label: 'Low Stock (<20)' },
+                  { key: 'expiring', label: 'Expiring Soon' },
+                  { key: 'expired', label: 'Expired' },
+                  { key: 'schedule_h1', label: 'Restricted (H / H1 / X)' }
                 ].map((f) => (
                   <button
                     key={f.key}
@@ -1018,77 +1101,93 @@ function Records() {
                     </div>
                   ) : (
                     <>
-                      <div className="grid grid-4" style={{ marginBottom: '20px' }}>
-                        <div className="card stat-card" style={{ background: 'linear-gradient(135deg, rgba(239, 246, 255, 0.85), rgba(219, 234, 254, 0.85))', margin: 0 }}>
-                          <p className="eyebrow" style={{ color: '#1d4ed8' }}>Today's Revenue (IST)</p>
-                          <h2 style={{ fontSize: '26px', margin: '10px 0 6px', color: '#1e3a8a' }}>
+                      <div className="kpi-grid">
+                        <div className="kpi-card">
+                          <div className="kpi-label">
+                            <span className="kpi-dot blue" />
+                            Today&apos;s Sales
+                          </div>
+                          <div className="kpi-value">
                             ₹ <CountUp end={analytics.revenue.today} />
-                          </h2>
-                          <span style={{ fontSize: '13px', color: '#3b82f6', fontWeight: 600 }}>
-                            {analytics.revenue.todayCount} Bills
-                          </span>
+                          </div>
+                          <div className="kpi-sub">
+                            {analytics.revenue.todayCount} {analytics.revenue.todayCount === 1 ? 'bill' : 'bills'} today
+                          </div>
                         </div>
 
-                        <div className="card stat-card" style={{ background: 'linear-gradient(135deg, rgba(240, 253, 244, 0.85), rgba(220, 252, 227, 0.85))', margin: 0 }}>
-                          <p className="eyebrow" style={{ color: '#15803d' }}>This Month</p>
-                          <h2 style={{ fontSize: '26px', margin: '10px 0 6px', color: '#14532d' }}>
+                        <div className="kpi-card">
+                          <div className="kpi-label">
+                            <span className="kpi-dot emerald" />
+                            This Month&apos;s Sales
+                          </div>
+                          <div className="kpi-value">
                             ₹ <CountUp end={analytics.revenue.month} />
-                          </h2>
-                          <span style={{ fontSize: '13px', color: '#22c55e', fontWeight: 600 }}>
-                            {analytics.revenue.monthCount} Bills
-                          </span>
+                          </div>
+                          <div className="kpi-sub">
+                            {analytics.revenue.monthCount} {analytics.revenue.monthCount === 1 ? 'bill' : 'bills'} this month
+                          </div>
                         </div>
 
                         {analytics.revenue.monthProfit !== undefined ? (
-                          <div className="card stat-card" style={{ background: 'linear-gradient(135deg, rgba(250, 245, 255, 0.85), rgba(243, 232, 255, 0.85))', margin: 0 }}>
-                            <p className="eyebrow" style={{ color: '#7e22ce' }}>Month Est. Profit</p>
-                            <h2 style={{ fontSize: '26px', margin: '10px 0 6px', color: '#581c87' }}>
+                          <div className="kpi-card">
+                            <div className="kpi-label">
+                              <span className="kpi-dot slate" />
+                              Estimated Profit
+                            </div>
+                            <div className="kpi-value">
                               ₹ <CountUp end={analytics.revenue.monthProfit} />
-                            </h2>
-                            <span style={{ fontSize: '13px', color: '#9333ea', fontWeight: 600 }}>
-                              Margin: {analytics.revenue.monthMarginPct}% (Today ₹{analytics.revenue.todayProfit})
-                            </span>
+                            </div>
+                            <div className="kpi-sub">
+                              Margin {analytics.revenue.monthMarginPct}% · Today ₹{Number(analytics.revenue.todayProfit || 0).toLocaleString('en-IN')}
+                            </div>
                           </div>
                         ) : (
-                          <div className="card stat-card" style={{ background: 'linear-gradient(135deg, rgba(250, 245, 255, 0.8), rgba(243, 232, 255, 0.8))', margin: 0 }}>
-                            <p className="eyebrow" style={{ color: '#7e22ce' }}>All Time Revenue</p>
-                            <h2 style={{ fontSize: '26px', margin: '10px 0 6px', color: '#581c87' }}>
+                          <div className="kpi-card">
+                            <div className="kpi-label">
+                              <span className="kpi-dot slate" />
+                              Total Sales
+                            </div>
+                            <div className="kpi-value">
                               ₹ <CountUp end={analytics.revenue.allTime} />
-                            </h2>
-                            <span style={{ fontSize: '13px', color: '#9333ea', fontWeight: 600 }}>
-                              {analytics.revenue.totalBills || 0} Total Bills
-                            </span>
+                            </div>
+                            <div className="kpi-sub">
+                              {analytics.revenue.totalBills || 0} total bills
+                            </div>
                           </div>
                         )}
 
-                        <div
-                          className="card stat-card"
-                          style={{ background: 'linear-gradient(135deg, rgba(255, 247, 237, 0.88), rgba(254, 215, 170, 0.72))', margin: 0, cursor: 'pointer' }}
-                          onClick={() => selectTab('khata')}
-                        >
-                          <p className="eyebrow" style={{ color: '#c2410c' }}>Pending Credit / Khata</p>
-                          <h2 style={{ fontSize: '26px', margin: '10px 0 6px', color: '#9a3412' }}>
+                        <div className="kpi-card kpi-clickable" onClick={() => selectTab('khata')}>
+                          <div className="kpi-label">
+                            <span className="kpi-dot amber" />
+                            Pending Dues (Khata)
+                          </div>
+                          <div className="kpi-value">
                             ₹ <CountUp end={analytics.revenue.pendingDue || 0} />
-                          </h2>
-                          <span style={{ fontSize: '13px', color: '#ea580c', fontWeight: 600 }}>
-                            {analytics.revenue.pendingCount || 0} Unpaid Bills →
-                          </span>
+                          </div>
+                          <div className="kpi-sub">
+                            {analytics.revenue.pendingCount || 0} unpaid · View all →
+                          </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-2" style={{ gap: '20px', marginBottom: '20px' }}>
-                        <div className="card" style={{ margin: 0, padding: '20px' }}>
-                          <h3 style={{ marginBottom: '14px', fontSize: '17px' }}>📈 Last 7 Days Sales (IST)</h3>
+                      <div className="dashboard-two-col">
+                        <div className="panel-card">
+                          <div className="panel-head">
+                            <h3 className="panel-title">
+                              <IconTrendingUp size={15} />
+                              <span>Last 7 Days Sales</span>
+                            </h3>
+                          </div>
                           <div className="sales-chart">
                             {(analytics.dailySales || []).map((day) => {
-                              const pct = maxDailySales > 0 ? Math.max(6, (day.total / maxDailySales) * 100) : 6;
+                              const pct = maxDailySales > 0 ? Math.max(4, (day.total / maxDailySales) * 100) : 0;
                               return (
-                                <div key={day.date} className="sales-bar-col" title={`${day.label}: ₹${day.total} (${day.count} bills)`}>
+                                <div key={day.date} className="sales-bar-col" title={`${day.label}: ₹${Number(day.total).toLocaleString('en-IN')} (${day.count} bills)`}>
                                   <span className="sales-bar-val">
-                                    {day.total > 0 ? `₹${Math.round(day.total)}` : '0'}
+                                    {day.total > 0 ? `₹${Math.round(day.total).toLocaleString('en-IN')}` : '—'}
                                   </span>
                                   <div className="sales-bar-track">
-                                    <div className="sales-bar-fill" style={{ height: `${day.total > 0 ? pct : 3}%` }}></div>
+                                    <div className="sales-bar-fill" style={{ height: `${day.total > 0 ? pct : 0}%` }} />
                                   </div>
                                   <span className="sales-bar-lbl">{day.label}</span>
                                 </div>
@@ -1097,82 +1196,106 @@ function Records() {
                           </div>
                         </div>
 
-                        <div className="card" style={{ margin: 0, padding: '20px' }}>
-                          <h3 style={{ marginBottom: '14px', fontSize: '17px' }}>🩺 Top Referring Doctors</h3>
+                        <div className="panel-card">
+                          <div className="panel-head">
+                            <h3 className="panel-title">
+                              <IconStethoscope size={15} />
+                              <span>Top Doctors</span>
+                            </h3>
+                          </div>
                           {analytics.topDoctors && analytics.topDoctors.length > 0 ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <div className="panel-list">
                               {analytics.topDoctors.map((doc) => (
-                                <div key={doc._id} className="low-stock-item">
-                                  <strong>{doc._id}</strong>
-                                  <span>
-                                    {doc.prescriptions} Rx &nbsp;•&nbsp; <strong>₹ {Number(doc.revenue).toFixed(0)}</strong>
+                                <div key={doc._id} className="panel-row">
+                                  <span className="panel-row-name">{doc._id}</span>
+                                  <span className="panel-row-meta">
+                                    {doc.prescriptions} bills · <strong>₹{Number(doc.revenue).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
                                   </span>
                                 </div>
                               ))}
                             </div>
                           ) : (
-                            <EmptyState type="invoices" title="No doctor referrals yet" message="Add Doctor Name on bills to track referral volume." />
+                            <EmptyState type="invoices" title="No doctor records yet" message="Add a doctor name when creating bills to see them here." />
                           )}
                         </div>
                       </div>
 
-                      <div className="grid grid-2" style={{ gap: '20px', marginBottom: '20px' }}>
+                      <div className="dashboard-two-col">
                         {analytics.lowStock && analytics.lowStock.length > 0 && (
-                          <div className="low-stock-card">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                              <h3 style={{ margin: 0, fontSize: '17px' }}>
-                                🚨 Low Stock (&lt;{analytics.lowStockThreshold || 20})
+                          <div className="panel-card">
+                            <div className="panel-head">
+                              <h3 className="panel-title">
+                                <IconAlertTriangle size={15} />
+                                <span>Low Stock Alert (Below {analytics.lowStockThreshold || 20})</span>
                               </h3>
                               <button
-                                className="btn btn-sm btn-muted"
+                                className="btn btn-sm btn-ghost"
                                 onClick={() => { setMedFilter('low_stock'); selectTab('medicines'); }}
                               >
-                                View All
+                                View all
                               </button>
                             </div>
-                            {analytics.lowStock.slice(0, 6).map((med, i) => (
-                              <div key={i} className="low-stock-item">
-                                <span><strong>{med.name}</strong> {med.batchNo ? `(${med.batchNo})` : ''}</span>
-                                <span className="low-stock-badge">Stock: {med.stock}</span>
-                              </div>
-                            ))}
+                            <div className="panel-list">
+                              {analytics.lowStock.slice(0, 6).map((med, i) => (
+                                <div key={i} className="panel-row">
+                                  <span className="panel-row-name">
+                                    {med.name} {med.batchNo && <span className="muted-code">{med.batchNo}</span>}
+                                  </span>
+                                  <span className="badge-subtle danger">Qty {med.stock}</span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
 
                         {((analytics.expiredMeds && analytics.expiredMeds.length > 0) ||
                           (analytics.expiringSoonMeds && analytics.expiringSoonMeds.length > 0)) && (
-                          <div className="low-stock-card">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                              <h3 style={{ margin: 0, fontSize: '17px' }}>⏳ Expiry Alerts</h3>
+                          <div className="panel-card">
+                            <div className="panel-head">
+                              <h3 className="panel-title">
+                                <IconClock size={15} />
+                                <span>Expiring &amp; Expired Medicines</span>
+                              </h3>
                               <button
-                                className="btn btn-sm btn-muted"
+                                className="btn btn-sm btn-ghost"
                                 onClick={() => {
                                   setMedFilter(analytics.expiredMeds?.length ? 'expired' : 'expiring');
                                   selectTab('medicines');
                                 }}
                               >
-                                Inspect
+                                View all
                               </button>
                             </div>
-                            {(analytics.expiredMeds || []).slice(0, 3).map((m, i) => (
-                              <div key={`exp-${i}`} className="low-stock-item">
-                                <span><strong>{m.name}</strong> ({m.batchNo})</span>
-                                <span className="expiry-expired">Expired {m.exp}</span>
-                              </div>
-                            ))}
-                            {(analytics.expiringSoonMeds || []).slice(0, 4).map((m, i) => (
-                              <div key={`soon-${i}`} className="low-stock-item">
-                                <span><strong>{m.name}</strong> ({m.batchNo})</span>
-                                <span className="expiry-warning">Exp {m.exp}</span>
-                              </div>
-                            ))}
+                            <div className="panel-list">
+                              {(analytics.expiredMeds || []).slice(0, 3).map((m, i) => (
+                                <div key={`exp-${i}`} className="panel-row">
+                                  <span className="panel-row-name">
+                                    {m.name} <span className="muted-code">{m.batchNo}</span>
+                                  </span>
+                                  <span className="badge-subtle danger">Exp {m.exp}</span>
+                                </div>
+                              ))}
+                              {(analytics.expiringSoonMeds || []).slice(0, 4).map((m, i) => (
+                                <div key={`soon-${i}`} className="panel-row">
+                                  <span className="panel-row-name">
+                                    {m.name} <span className="muted-code">{m.batchNo}</span>
+                                  </span>
+                                  <span className="badge-subtle warning">Exp {m.exp}</span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>
 
-                      <div className="grid grid-2" style={{ gap: '20px' }}>
-                        <div className="card" style={{ margin: 0, padding: '20px' }}>
-                          <h3 style={{ marginBottom: '14px', fontSize: '17px' }}>🧾 Recent Transactions</h3>
+                      <div className="dashboard-two-col" style={{ marginBottom: 0 }}>
+                        <div className="panel-card">
+                          <div className="panel-head">
+                            <h3 className="panel-title">
+                              <IconReceipt size={15} />
+                              <span>Recent Bills</span>
+                            </h3>
+                          </div>
                           {analytics.recentBills && analytics.recentBills.length > 0 ? (
                             <div className="table-wrap" style={{ border: 'none', boxShadow: 'none', background: 'transparent' }}>
                               <table style={{ minWidth: '100%' }}>
@@ -1190,12 +1313,12 @@ function Records() {
                                       <td data-label="Bill No">{b.billNo}</td>
                                       <td data-label="Patient">{b.patientName || 'Walk-in'}</td>
                                       <td data-label="Mode">
-                                        <span className={`status-badge ${b.paymentStatus === 'Paid' ? 'paid' : 'pending'}`}>
-                                          {b.paymentMode}
+                                        <span className={`status-badge ${(b.paymentStatus || 'Paid') === 'Paid' ? 'paid' : 'pending'}`}>
+                                          {b.paymentMode || 'Cash'}
                                         </span>
                                       </td>
                                       <td data-label="Amount" className="amount-positive">
-                                        ₹ {Number(b.finalTotal || 0).toFixed(2)}
+                                        ₹ {Number(b.finalTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   ))}
@@ -1207,8 +1330,13 @@ function Records() {
                           )}
                         </div>
 
-                        <div className="card" style={{ margin: 0, padding: '20px' }}>
-                          <h3 style={{ marginBottom: '14px', fontSize: '17px' }}>⭐ Top Selling Medicines</h3>
+                        <div className="panel-card">
+                          <div className="panel-head">
+                            <h3 className="panel-title">
+                              <IconPill size={15} />
+                              <span>Most Sold Medicines</span>
+                            </h3>
+                          </div>
                           {analytics.topMedicines && analytics.topMedicines.length > 0 ? (
                             <div className="table-wrap" style={{ border: 'none', boxShadow: 'none', background: 'transparent' }}>
                               <table style={{ minWidth: '100%' }}>
@@ -1267,7 +1395,10 @@ function Records() {
                       <tbody>
                         {bills.map((bill) => {
                           const netTotal = Math.max(0, (bill.finalTotal || 0) - (bill.returnedTotal || 0));
-                          const dueAmount = Math.max(0, netTotal - (bill.paidAmount || 0));
+                          const payMode = bill.paymentMode || 'Cash';
+                          const payStatus = bill.paymentStatus || 'Paid';
+                          const isPaid = payStatus === 'Paid';
+                          const dueAmount = isPaid ? 0 : Math.max(0, netTotal - (bill.paidAmount || 0));
                           const daysAgo = Math.max(
                             0,
                             Math.floor((Date.now() - new Date(bill.createdAt).getTime()) / (24 * 60 * 60 * 1000))
@@ -1292,10 +1423,10 @@ function Records() {
                               <td data-label="Patient Name">{patName}</td>
                               <td data-label="Mobile">{patMobile || '-'}</td>
                               <td data-label="Payment / Due">
-                                <span className={`status-badge ${bill.paymentStatus === 'Paid' ? 'paid' : 'pending'}`}>
-                                  {bill.paymentMode || 'Cash'} • {bill.paymentStatus || 'Paid'}
+                                <span className={`status-badge ${isPaid ? 'paid' : 'pending'}`}>
+                                  {payMode} • {payStatus}
                                 </span>
-                                {bill.paymentStatus !== 'Paid' && (
+                                {!isPaid && (
                                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#ef4444', marginTop: '3px' }}>
                                     Due: ₹{dueAmount.toFixed(2)}
                                   </div>
@@ -1316,7 +1447,7 @@ function Records() {
                                       })
                                     }
                                   >
-                                    📄 PDF
+                                    PDF
                                   </button>
                                   <button
                                     className="btn btn-sm btn-muted"
@@ -1338,24 +1469,24 @@ function Records() {
                                             patientMobile: patMobile,
                                             items: bill.items,
                                             grandTotal: netTotal,
-                                            paymentMode: bill.paymentMode,
-                                            paymentStatus: bill.paymentStatus,
+                                            paymentMode: payMode,
+                                            paymentStatus: payStatus,
                                             upiId: storeMeta.upiId
                                           })
                                     }
                                   >
-                                    📲 {activeTab === 'khata' ? 'Remind' : 'WA'}
+                                    {activeTab === 'khata' ? 'Remind' : 'WhatsApp'}
                                   </button>
-                                  {bill.paymentStatus !== 'Paid' && (
+                                  {!isPaid && (
                                     <button className="btn btn-sm btn-success" onClick={() => setCollectBillTarget(bill)}>
-                                      💰 Collect
+                                      Collect Due
                                     </button>
                                   )}
                                   {activeTab === 'invoices' && (
                                     <>
-                                      <button className="btn btn-sm btn-muted" onClick={() => setReturnBillTarget(bill)}>↩ Return</button>
+                                      <button className="btn btn-sm btn-muted" onClick={() => setReturnBillTarget(bill)}>Return</button>
                                       <button className="btn btn-sm btn-muted" onClick={() => loadBillIntoEditor(bill._id, false)}>Edit</button>
-                                      <button className="btn btn-sm btn-muted" onClick={() => loadBillIntoEditor(bill._id, true)}>📋 Copy</button>
+                                      <button className="btn btn-sm btn-muted" onClick={() => loadBillIntoEditor(bill._id, true)}>Copy</button>
                                       {isOwner && (
                                         <button className="btn btn-sm btn-danger" onClick={() => handleDelete(bill._id, bill.invoiceNumber)}>Delete</button>
                                       )}
@@ -1415,7 +1546,7 @@ function Records() {
                             <td data-label="Packing">{med.packing || '-'}</td>
                             <td data-label="Batch / Barcode">
                               {med.batchNo || '-'}
-                              {med.barcode && <div style={{ fontSize: '11px', color: 'var(--muted)' }}>📷 {med.barcode}</div>}
+                              {med.barcode && <div style={{ fontSize: '11px', color: 'var(--muted)' }}>{med.barcode}</div>}
                             </td>
                             <td data-label="HSN / GST">{med.hsn || '-'} {med.gstRate ? `(${med.gstRate}%)` : ''}</td>
                             <td data-label="Expiry">
@@ -1549,7 +1680,7 @@ function Records() {
                       <p className="eyebrow">Profile Info</p>
                       <h3 style={{ margin: '5px 0', fontSize: '20px' }}>{patientHistory.patient.name}</h3>
                       <p style={{ margin: 0, fontSize: '14px' }}>
-                        📞 {patientHistory.patient.phone || 'N/A'} &nbsp;|&nbsp; 📍 {patientHistory.patient.address || 'N/A'}
+                        Phone: {patientHistory.patient.phone || 'N/A'} &nbsp;|&nbsp; Address: {patientHistory.patient.address || 'N/A'}
                       </p>
                     </div>
                     <div style={{ display: 'flex', gap: '24px', textAlign: 'right' }}>
@@ -1575,7 +1706,7 @@ function Records() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: '10px', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                           <div>
                             <strong>{bill.invoiceNumber}</strong> &nbsp;|&nbsp; {new Date(bill.createdAt).toLocaleDateString('en-GB')} &nbsp;|&nbsp;{' '}
-                            <span className={`status-badge ${bill.paymentStatus === 'Paid' ? 'paid' : 'pending'}`}>
+                            <span className={`status-badge ${(bill.paymentStatus || 'Paid') === 'Paid' ? 'paid' : 'pending'}`}>
                               {bill.paymentMode || 'Cash'} ({bill.paymentStatus || 'Paid'})
                             </span>
                           </div>
@@ -1604,16 +1735,16 @@ function Records() {
                               setPdfConfirmTarget({
                                 billId: bill._id,
                                 billNo: bill.invoiceNumber,
-                                patientName: patientHistoryModal.name || bill.patientSnapshot?.name || 'Walk-in',
+                                patientName: patientHistory?.patient?.name || bill.patientSnapshot?.name || 'Walk-in',
                                 netTotal: bill.finalTotal || 0,
                                 format: 'a4'
                               })
                             }
                           >
-                            📄 PDF
+                            PDF
                           </button>
-                          {bill.paymentStatus !== 'Paid' && (
-                            <button className="btn btn-sm btn-success" onClick={() => setCollectBillTarget(bill)}>💰 Collect Due</button>
+                          {(bill.paymentStatus || 'Paid') !== 'Paid' && (
+                            <button className="btn btn-sm btn-success" onClick={() => setCollectBillTarget(bill)}>Collect Due</button>
                           )}
                           <button className="btn btn-sm btn-muted" onClick={() => loadBillIntoEditor(bill._id, false)}>Edit / Reload Bill</button>
                         </div>
@@ -1761,7 +1892,7 @@ function Records() {
 
                       {/* Backup & Restore Card */}
                       <div className="card" style={{ margin: 0 }}>
-                        <h3 style={{ margin: '0 0 8px', fontSize: '18px' }}>💾 Full Store Backup &amp; Restore</h3>
+                        <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>Store Backup &amp; Restore</h3>
                         <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
                           Download a complete JSON snapshot of all invoices, inventory, patients, purchases &amp; settings, or restore on a new machine.
                         </p>
@@ -1787,7 +1918,7 @@ function Records() {
 
                       {/* Staff Management */}
                       <div className="card" style={{ margin: 0 }}>
-                        <h3 style={{ margin: '0 0 12px', fontSize: '18px' }}>👥 Staff &amp; Pharmacist Accounts</h3>
+                        <h3 style={{ margin: '0 0 12px', fontSize: '17px' }}>Staff &amp; Pharmacist Accounts</h3>
                         <form onSubmit={handleCreateStaff} className="grid grid-4" style={{ gap: '10px', marginBottom: '16px', alignItems: 'end' }}>
                           <label>
                             Username
@@ -1799,7 +1930,7 @@ function Records() {
                           </label>
                           <label>
                             Password
-                            <input type="password" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} placeholder="Min 4 chars" required />
+                            <input type="password" minLength={6} value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} placeholder="Min 6 chars" required />
                           </label>
                           <div style={{ display: 'flex', gap: '8px' }}>
                             <select className="styled-select" value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}>
@@ -1835,7 +1966,7 @@ function Records() {
 
                       {/* Audit Trail */}
                       <div className="card" style={{ margin: 0 }}>
-                        <h3 style={{ margin: '0 0 12px', fontSize: '18px' }}>📜 Recent Activity Audit Trail</h3>
+                        <h3 style={{ margin: '0 0 12px', fontSize: '17px' }}>Recent Activity Log</h3>
                         {auditLogs.length === 0 ? (
                           <p style={{ color: 'var(--muted)', fontSize: '13px' }}>No audit events logged yet.</p>
                         ) : (
@@ -1882,14 +2013,14 @@ function Records() {
                   className={`btn btn-sm ${pdfConfirmTarget.format === 'a4' ? 'btn-primary' : 'btn-muted'}`}
                   onClick={() => setPdfConfirmTarget((prev) => ({ ...prev, format: 'a4' }))}
                 >
-                  📄 A4 Full Invoice
+                  A4 Full Bill
                 </button>
                 <button
                   type="button"
                   className={`btn btn-sm ${pdfConfirmTarget.format === 'thermal' ? 'btn-primary' : 'btn-muted'}`}
                   onClick={() => setPdfConfirmTarget((prev) => ({ ...prev, format: 'thermal' }))}
                 >
-                  🧾 80mm Thermal
+                  80mm Thermal Receipt
                 </button>
               </div>
             </div>
@@ -2050,13 +2181,11 @@ function Records() {
         toast={toast}
       />
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        onNavigateTab={handleCommandNavigate}
-        onOpenZReport={() => setZReportOpen(true)}
-        onToggleDark={toggleDark}
-      />
+      {/* Minimal Floating New Bill Button (Bottom-Right) */}
+      <button type="button" className="fab-new-bill" onClick={startNewBill} title="Create new bill">
+        <IconPlus size={17} />
+        <span>New Bill</span>
+      </button>
     </div>
   );
 }

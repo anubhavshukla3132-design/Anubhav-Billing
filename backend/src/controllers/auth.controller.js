@@ -103,11 +103,16 @@ async function login(req, res) {
 }
 
 function logout(req, res) {
+  const isProd = process.env.NODE_ENV === 'production';
   req.session.destroy((err) => {
     if (err) {
       return res.status(500).json({ error: 'Unable to sign out. Please try again.' });
     }
-    res.clearCookie('adarsh.sid');
+    res.clearCookie('adarsh.sid', {
+      httpOnly: true,
+      sameSite: isProd ? 'none' : 'lax',
+      secure: isProd
+    });
     return res.json({ success: true });
   });
 }

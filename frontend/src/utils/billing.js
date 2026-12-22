@@ -49,8 +49,8 @@ export function getExpiryClass(exp) {
 
 export function getExpiryLabel(exp) {
   const cls = getExpiryClass(exp);
-  if (cls === 'expiry-expired') return ' ⛔ Expired';
-  if (cls === 'expiry-warning') return ' ⚠️ Expiring Soon';
+  if (cls === 'expiry-expired') return ' Expired';
+  if (cls === 'expiry-warning') return ' Expiring Soon';
   return '';
 }
 

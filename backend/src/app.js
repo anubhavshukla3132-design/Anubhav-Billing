@@ -12,7 +12,7 @@ const settingsRoutes = require('./routes/settings.routes');
 const purchaseRoutes = require('./routes/purchase.routes');
 const userRoutes = require('./routes/user.routes');
 const { requireAuth } = require('./middleware/auth.middleware');
-const { securityHeaders, sanitizeRequest } = require('./middleware/security.middleware');
+const { securityHeaders, sanitizeRequest, createRateLimiter } = require('./middleware/security.middleware');
 const { notFoundHandler, errorHandler } = require('./middleware/error.middleware');
 const MongoSessionStore = require('./utils/mongoSessionStore');
 
@@ -48,9 +48,22 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 app.use(sanitizeRequest);
+
+const apiLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 200,
+  message: 'Too many requests. Please slow down and try again.'
+});
+const pdfLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: 'Too many PDF requests. Please wait a minute and try again.'
+});
+app.use('/api', apiLimiter);
+app.use('/api/generate-pdf', pdfLimiter);
 
 const sessionTtlMs = 24 * 60 * 60 * 1000;
 app.use(

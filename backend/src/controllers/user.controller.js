@@ -20,8 +20,8 @@ const createUser = async (req, res) => {
     const password = String(req.body.password || '');
     const role = ['owner', 'staff'].includes(req.body.role) ? req.body.role : 'staff';
 
-    if (!username || !name || password.length < 4) {
-      return res.status(400).json({ error: 'Username, name, and password (min 4 chars) are required.' });
+    if (!username || !name || password.length < 6) {
+      return res.status(400).json({ error: 'Username, name, and password (min 6 chars) are required.' });
     }
 
     if (process.env.ADMIN_USERNAME && username === process.env.ADMIN_USERNAME.toLowerCase()) {

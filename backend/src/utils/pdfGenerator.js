@@ -9,7 +9,7 @@ function getStoreLogoBuffer() {
   if (cachedLogoBuffer !== null) return cachedLogoBuffer;
   try {
     const iconPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'icons', 'icon-192.png');
-    const fallbackPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'Anubhav.png');
+    const fallbackPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'logo.png');
     const logoPath = fs.existsSync(iconPath) ? iconPath : fallbackPath;
     cachedLogoBuffer = fs.existsSync(logoPath) ? fs.readFileSync(logoPath) : Buffer.alloc(0);
   } catch (_e) {

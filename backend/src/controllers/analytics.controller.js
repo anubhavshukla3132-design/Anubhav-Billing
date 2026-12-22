@@ -3,236 +3,248 @@ const Medicine = require('../models/Medicine');
 const { getOrCreateSettings } = require('./settings.controller');
 const { getExpiryStatus, getISTBoundaries, round2 } = require('../utils/billingMath');
 const { generateZReportPdf } = require('../utils/pdfGenerator');
+const { getCachedAnalytics } = require('../utils/appCache');
 
-// @desc    Get dashboard analytics (IST revenue, profit for owner, 7-day trend, payment breakdown, low stock, expiring meds)
+async function computeAnalytics(isOwner) {
+  const now = new Date();
+  const { startOfToday, startOfMonth, startOf7DaysAgo } = getISTBoundaries(now);
+  const settings = await getOrCreateSettings().catch(() => ({ lowStockThreshold: 20 }));
+  const lowStockThreshold = Number(settings?.lowStockThreshold) > 0 ? Number(settings.lowStockThreshold) : 20;
+
+  const revenuePromise = Bill.aggregate([
+    {
+      $facet: {
+        today: [
+          { $match: { createdAt: { $gte: startOfToday } } },
+          {
+            $group: {
+              _id: null,
+              total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
+              profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
+              count: { $sum: 1 }
+            }
+          }
+        ],
+        month: [
+          { $match: { createdAt: { $gte: startOfMonth } } },
+          {
+            $group: {
+              _id: null,
+              total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
+              profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
+              count: { $sum: 1 }
+            }
+          }
+        ],
+        total: [
+          {
+            $group: {
+              _id: null,
+              total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
+              profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
+              count: { $sum: 1 }
+            }
+          }
+        ],
+        pendingCredit: [
+          { $match: { paymentStatus: { $in: ['Pending', 'Partial'] } } },
+          {
+            $group: {
+              _id: null,
+              totalDue: {
+                $sum: {
+                  $max: [
+                    0,
+                    {
+                      $subtract: [
+                        { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] },
+                        { $ifNull: ['$paidAmount', 0] }
+                      ]
+                    }
+                  ]
+                }
+              },
+              count: { $sum: 1 }
+            }
+          }
+        ],
+        paymentBreakdown: [
+          { $match: { createdAt: { $gte: startOfMonth } } },
+          {
+            $group: {
+              _id: { $ifNull: ['$paymentMode', 'Cash'] },
+              total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
+              count: { $sum: 1 }
+            }
+          },
+          { $sort: { total: -1 } }
+        ],
+        dailyTrend: [
+          { $match: { createdAt: { $gte: startOf7DaysAgo } } },
+          {
+            $group: {
+              _id: {
+                $dateToString: {
+                  format: '%Y-%m-%d',
+                  date: '$createdAt',
+                  timezone: 'Asia/Kolkata'
+                }
+              },
+              total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
+              count: { $sum: 1 }
+            }
+          },
+          { $sort: { _id: 1 } }
+        ]
+      }
+    }
+  ]);
+
+  const lowStockPromise = Medicine.find({ stock: { $lt: lowStockThreshold } })
+    .select('name batchNo stock price exp')
+    .sort({ stock: 1 })
+    .limit(12)
+    .lean();
+
+  const allMedsForExpiryPromise = Medicine.find({ stock: { $gt: 0 }, exp: { $exists: true, $ne: '' } })
+    .select('name batchNo stock exp price')
+    .lean();
+
+  const recentBillsPromise = Bill.find()
+    .select('invoiceNumber patient patientSnapshot finalTotal returnedTotal paymentMode paymentStatus createdAt')
+    .sort({ createdAt: -1 })
+    .limit(6)
+    .populate('patient', 'name phone')
+    .lean();
+
+  // Project only item fields needed before $unwind to sharply cut memory & CPU on large databases
+  const topMedicinesPromise = Bill.aggregate([
+    { $project: { _id: 0, items: { name: 1, quantity: 1, returnedQty: 1, total: 1 } } },
+    { $unwind: '$items' },
+    {
+      $group: {
+        _id: '$items.name',
+        totalSold: {
+          $sum: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $toDouble: { $ifNull: ['$items.quantity', 0] } },
+                  { $toDouble: { $ifNull: ['$items.returnedQty', 0] } }
+                ]
+              }
+            ]
+          }
+        },
+        revenue: { $sum: { $toDouble: { $ifNull: ['$items.total', 0] } } }
+      }
+    },
+    { $sort: { totalSold: -1 } },
+    { $limit: 5 }
+  ]);
+
+  const topDoctorsPromise = Bill.aggregate([
+    { $match: { doctorName: { $exists: true, $ne: '' } } },
+    { $project: { _id: 0, doctorName: 1, finalTotal: 1, returnedTotal: 1 } },
+    {
+      $group: {
+        _id: '$doctorName',
+        prescriptions: { $sum: 1 },
+        revenue: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } }
+      }
+    },
+    { $sort: { revenue: -1 } },
+    { $limit: 5 }
+  ]);
+
+  const [revenueData, lowStock, allMedsForExpiry, recentBills, topMedicines, topDoctors] = await Promise.all([
+    revenuePromise,
+    lowStockPromise,
+    allMedsForExpiryPromise,
+    recentBillsPromise,
+    topMedicinesPromise,
+    topDoctorsPromise
+  ]);
+
+  const rev = revenueData[0] || {};
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const trendMap = new Map((rev.dailyTrend || []).map((d) => [d._id, d]));
+  const dailySales = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now.getTime() + IST_OFFSET_MS - i * 24 * 60 * 60 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    const label = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    const match = trendMap.get(key);
+    dailySales.push({
+      date: key,
+      label,
+      total: match ? Number(match.total.toFixed(2)) : 0,
+      count: match ? match.count : 0
+    });
+  }
+
+  const expiredMeds = [];
+  const expiringSoonMeds = [];
+  for (const m of allMedsForExpiry) {
+    const status = getExpiryStatus(m.exp, now);
+    if (status === 'expired') expiredMeds.push(m);
+    else if (status === 'expiring_soon') expiringSoonMeds.push(m);
+  }
+
+  const monthRev = rev.month?.[0]?.total || 0;
+  const monthProfit = rev.month?.[0]?.profit || 0;
+  const monthMarginPct = monthRev > 0 ? round2((monthProfit / monthRev) * 100) : 0;
+
+  return {
+    role: isOwner ? 'owner' : 'staff',
+    revenue: {
+      today: round2(rev.today?.[0]?.total || 0),
+      todayCount: rev.today?.[0]?.count || 0,
+      month: round2(monthRev),
+      monthCount: rev.month?.[0]?.count || 0,
+      allTime: round2(rev.total?.[0]?.total || 0),
+      totalBills: rev.total?.[0]?.count || 0,
+      pendingDue: round2(rev.pendingCredit?.[0]?.totalDue || 0),
+      pendingCount: rev.pendingCredit?.[0]?.count || 0,
+      ...(isOwner
+        ? {
+            todayProfit: round2(rev.today?.[0]?.profit || 0),
+            monthProfit: round2(monthProfit),
+            monthMarginPct
+          }
+        : {})
+    },
+    paymentBreakdown: rev.paymentBreakdown || [],
+    dailySales,
+    lowStock,
+    lowStockThreshold,
+    expiredMeds: expiredMeds.slice(0, 10),
+    expiringSoonMeds: expiringSoonMeds.slice(0, 10),
+    recentBills: recentBills.map((b) => ({
+      _id: b._id,
+      billNo: b.invoiceNumber,
+      patientName: b.patient?.name || b.patientSnapshot?.name || 'Walk-in',
+      finalTotal: round2((b.finalTotal || 0) - (b.returnedTotal || 0)),
+      paymentMode: b.paymentMode || 'Cash',
+      paymentStatus: b.paymentStatus || 'Paid',
+      createdAt: b.createdAt
+    })),
+    topMedicines,
+    topDoctors
+  };
+}
+
+// @desc    Get dashboard analytics (cached 30s + singleflight coalescing; invalidated on mutations)
 // @route   GET /api/analytics
 // @access  Private
 const getAnalytics = async (req, res) => {
   try {
-    const now = new Date();
-    const isOwner = (req.session?.user?.role || 'owner') === 'owner';
-    const { startOfToday, startOfMonth, startOf7DaysAgo } = getISTBoundaries(now);
-    const settings = await getOrCreateSettings().catch(() => ({ lowStockThreshold: 20 }));
-    const lowStockThreshold = Number(settings?.lowStockThreshold) > 0 ? Number(settings.lowStockThreshold) : 20;
-
-    const revenuePromise = Bill.aggregate([
-      {
-        $facet: {
-          today: [
-            { $match: { createdAt: { $gte: startOfToday } } },
-            {
-              $group: {
-                _id: null,
-                total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
-                profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
-                count: { $sum: 1 }
-              }
-            }
-          ],
-          month: [
-            { $match: { createdAt: { $gte: startOfMonth } } },
-            {
-              $group: {
-                _id: null,
-                total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
-                profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
-                count: { $sum: 1 }
-              }
-            }
-          ],
-          total: [
-            {
-              $group: {
-                _id: null,
-                total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
-                profit: { $sum: { $ifNull: ['$estimatedProfit', 0] } },
-                count: { $sum: 1 }
-              }
-            }
-          ],
-          pendingCredit: [
-            { $match: { paymentStatus: { $in: ['Pending', 'Partial'] } } },
-            {
-              $group: {
-                _id: null,
-                totalDue: {
-                  $sum: {
-                    $max: [
-                      0,
-                      {
-                        $subtract: [
-                          { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] },
-                          { $ifNull: ['$paidAmount', 0] }
-                        ]
-                      }
-                    ]
-                  }
-                },
-                count: { $sum: 1 }
-              }
-            }
-          ],
-          paymentBreakdown: [
-            { $match: { createdAt: { $gte: startOfMonth } } },
-            {
-              $group: {
-                _id: { $ifNull: ['$paymentMode', 'Cash'] },
-                total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
-                count: { $sum: 1 }
-              }
-            },
-            { $sort: { total: -1 } }
-          ],
-          dailyTrend: [
-            { $match: { createdAt: { $gte: startOf7DaysAgo } } },
-            {
-              $group: {
-                _id: {
-                  $dateToString: {
-                    format: '%Y-%m-%d',
-                    date: '$createdAt',
-                    timezone: 'Asia/Kolkata'
-                  }
-                },
-                total: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } },
-                count: { $sum: 1 }
-              }
-            },
-            { $sort: { _id: 1 } }
-          ]
-        }
-      }
-    ]);
-
-    const lowStockPromise = Medicine.find({ stock: { $lt: lowStockThreshold } })
-      .select('name batchNo stock price exp')
-      .sort({ stock: 1 })
-      .limit(12)
-      .lean();
-
-    const allMedsForExpiryPromise = Medicine.find({ stock: { $gt: 0 } })
-      .select('name batchNo stock exp price')
-      .lean();
-
-    const recentBillsPromise = Bill.find()
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .populate('patient', 'name phone')
-      .lean();
-
-    const topMedicinesPromise = Bill.aggregate([
-      { $unwind: '$items' },
-      {
-        $group: {
-          _id: '$items.name',
-          totalSold: {
-            $sum: {
-              $max: [
-                0,
-                {
-                  $subtract: [
-                    { $toDouble: { $ifNull: ['$items.quantity', 0] } },
-                    { $toDouble: { $ifNull: ['$items.returnedQty', 0] } }
-                  ]
-                }
-              ]
-            }
-          },
-          revenue: { $sum: { $toDouble: { $ifNull: ['$items.total', 0] } } }
-        }
-      },
-      { $sort: { totalSold: -1 } },
-      { $limit: 5 }
-    ]);
-
-    const topDoctorsPromise = Bill.aggregate([
-      { $match: { doctorName: { $exists: true, $ne: '' } } },
-      {
-        $group: {
-          _id: '$doctorName',
-          prescriptions: { $sum: 1 },
-          revenue: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } }
-        }
-      },
-      { $sort: { revenue: -1 } },
-      { $limit: 5 }
-    ]);
-
-    const [revenueData, lowStock, allMedsForExpiry, recentBills, topMedicines, topDoctors] = await Promise.all([
-      revenuePromise,
-      lowStockPromise,
-      allMedsForExpiryPromise,
-      recentBillsPromise,
-      topMedicinesPromise,
-      topDoctorsPromise
-    ]);
-
-    const rev = revenueData[0] || {};
-    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-    const trendMap = new Map((rev.dailyTrend || []).map((d) => [d._id, d]));
-    const dailySales = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getTime() + IST_OFFSET_MS - i * 24 * 60 * 60 * 1000);
-      const key = d.toISOString().slice(0, 10);
-      const label = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-      const match = trendMap.get(key);
-      dailySales.push({
-        date: key,
-        label,
-        total: match ? Number(match.total.toFixed(2)) : 0,
-        count: match ? match.count : 0
-      });
-    }
-
-    const expiredMeds = [];
-    const expiringSoonMeds = [];
-    for (const m of allMedsForExpiry) {
-      const status = getExpiryStatus(m.exp, now);
-      if (status === 'expired') expiredMeds.push(m);
-      else if (status === 'expiring_soon') expiringSoonMeds.push(m);
-    }
-
-    const monthRev = rev.month?.[0]?.total || 0;
-    const monthProfit = rev.month?.[0]?.profit || 0;
-    const monthMarginPct = monthRev > 0 ? round2((monthProfit / monthRev) * 100) : 0;
-
-    res.json({
-      role: req.session?.user?.role || 'owner',
-      revenue: {
-        today: round2(rev.today?.[0]?.total || 0),
-        todayCount: rev.today?.[0]?.count || 0,
-        month: round2(monthRev),
-        monthCount: rev.month?.[0]?.count || 0,
-        allTime: round2(rev.total?.[0]?.total || 0),
-        totalBills: rev.total?.[0]?.count || 0,
-        pendingDue: round2(rev.pendingCredit?.[0]?.totalDue || 0),
-        pendingCount: rev.pendingCredit?.[0]?.count || 0,
-        ...(isOwner
-          ? {
-              todayProfit: round2(rev.today?.[0]?.profit || 0),
-              monthProfit: round2(monthProfit),
-              monthMarginPct
-            }
-          : {})
-      },
-      paymentBreakdown: rev.paymentBreakdown || [],
-      dailySales,
-      lowStock,
-      lowStockThreshold,
-      expiredMeds: expiredMeds.slice(0, 10),
-      expiringSoonMeds: expiringSoonMeds.slice(0, 10),
-      recentBills: recentBills.map((b) => ({
-        _id: b._id,
-        billNo: b.invoiceNumber,
-        patientName: b.patient?.name || b.patientSnapshot?.name || 'Walk-in',
-        finalTotal: round2((b.finalTotal || 0) - (b.returnedTotal || 0)),
-        paymentMode: b.paymentMode || 'Cash',
-        paymentStatus: b.paymentStatus || 'Paid',
-        createdAt: b.createdAt
-      })),
-      topMedicines,
-      topDoctors
-    });
+    const role = (req.session?.user?.role || 'owner') === 'owner' ? 'owner' : 'staff';
+    const isOwner = role === 'owner';
+    const payload = await getCachedAnalytics(role, () => computeAnalytics(isOwner));
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    res.json(payload);
   } catch (err) {
     console.error('Analytics Error:', err);
     res.status(500).json({ error: 'Failed to fetch analytics' });

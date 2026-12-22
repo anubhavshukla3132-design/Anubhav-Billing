@@ -26,62 +26,88 @@ function ZReportModal({ open, onClose, toast }) {
     if (open) loadReport(date);
   }, [open, date]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
+
+  const fmt = (v) =>
+    `₹ ${Number(v || 0).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
 
   return (
     <div className="pdf-popup-overlay" onClick={onClose}>
-      <div className="pdf-popup-card" style={{ maxWidth: '500px', textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
-        <button className="pdf-popup-close" onClick={onClose}>
+      <div className="pdf-popup-card" style={{ maxWidth: '480px', textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
+        <button className="pdf-popup-close" onClick={onClose} aria-label="Close">
           ✕
         </button>
-        <h3 style={{ margin: '0 0 6px', fontSize: '1.25rem' }}>📋 Day-End Closing (Z-Report)</h3>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '16px' }}>
-          <label style={{ flexDirection: 'row', alignItems: 'center', gap: '8px' }}>
-            Date (IST):
+        <h3 style={{ margin: '0 0 4px', fontSize: '17px', fontWeight: 600, letterSpacing: '-0.02em' }}>Daily Closing Report</h3>
+        <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: 'var(--muted)' }}>
+          Summary of bills, discounts, profit, and payments received.
+        </p>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '14px' }}>
+          <label style={{ flexDirection: 'row', alignItems: 'center', gap: '8px', margin: 0, fontSize: '12.5px', color: 'var(--muted)' }}>
+            Date:
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              style={{ height: '36px', width: 'auto' }}
+              style={{ height: '34px', width: 'auto', borderRadius: '7px', fontSize: '12.5px' }}
             />
           </label>
         </div>
 
         {loading || !report ? (
-          <p style={{ color: 'var(--muted)' }}>Calculating day-end summary...</p>
+          <p style={{ color: 'var(--muted)', fontSize: '13px', padding: '18px 0', margin: 0 }}>Loading report summary...</p>
         ) : (
           <div className="z-report-box">
-            <div className="z-row"><span>Total Invoices</span><strong>{report.billCount}</strong></div>
-            <div className="z-row"><span>Gross Sales</span><span>₹ {report.grossSales.toFixed(2)}</span></div>
-            <div className="z-row"><span>Discounts Given</span><span>- ₹ {report.totalDiscount.toFixed(2)}</span></div>
-            <div className="z-row"><span>Returns / Refunds</span><span>- ₹ {report.totalReturned.toFixed(2)}</span></div>
-            <div className="z-row total"><span>Net Sales</span><strong>₹ {report.netSales.toFixed(2)}</strong></div>
-            <div className="z-row"><span>Included GST</span><span>₹ {report.totalGst.toFixed(2)}</span></div>
+            <div className="z-row"><span>Total Bills</span><strong>{report.billCount}</strong></div>
+            <div className="z-row"><span>Total Sales (Before Discount)</span><span>{fmt(report.grossSales)}</span></div>
+            <div className="z-row"><span>Discount Given</span><span>- {fmt(report.totalDiscount)}</span></div>
+            <div className="z-row"><span>Returns / Refunds</span><span>- {fmt(report.totalReturned)}</span></div>
+            <div className="z-row total"><span>Final Sales</span><strong>{fmt(report.netSales)}</strong></div>
+            <div className="z-row"><span>GST Included</span><span>{fmt(report.totalGst)}</span></div>
             {report.estimatedProfit !== undefined && (
-              <div className="z-row profit"><span>Estimated Profit</span><strong>₹ {report.estimatedProfit.toFixed(2)}</strong></div>
+              <div className="z-row profit"><span>Estimated Profit</span><strong>{fmt(report.estimatedProfit)}</strong></div>
             )}
-            <hr style={{ border: 'none', borderTop: '1px dashed var(--line)', margin: '10px 0' }} />
-            <div className="z-row"><span>💵 Cash Collected</span><strong>₹ {report.cashTotal.toFixed(2)}</strong></div>
-            <div className="z-row"><span>📱 UPI / Card Collected</span><strong>₹ {report.digitalTotal.toFixed(2)}</strong></div>
-            <div className="z-row"><span>📝 Credit (Due)</span><strong>₹ {report.creditTotal.toFixed(2)}</strong></div>
+            <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: '6px 0' }} />
+            <div className="z-row"><span>Cash Received</span><strong>{fmt(report.cashTotal)}</strong></div>
+            <div className="z-row"><span>UPI / Card Received</span><strong>{fmt(report.digitalTotal)}</strong></div>
+            <div className="z-row"><span>Pending Due (Khata)</span><strong>{fmt(report.creditTotal)}</strong></div>
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '18px' }}>
-          <button className="btn btn-muted" onClick={onClose}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+          <button className="btn btn-sm btn-outline" onClick={onClose}>
             Close
           </button>
           <button
-            className="btn btn-primary"
+            className="btn btn-sm btn-primary"
             onClick={() => {
-              if (!window.confirm(`Download 80mm Z-Report PDF for ${date}?`)) return;
+              if (!window.confirm(`Download Daily Closing Report PDF for ${date}?`)) return;
               downloadAuthenticatedFile(
                 `/api/analytics/z-report/pdf?date=${encodeURIComponent(date)}`,
-                `Z-Report-${date}.pdf`
+                `Daily-Closing-Report-${date}.pdf`
               ).catch((e) => toast.error(e.message));
             }}
           >
-            🖨️ Download 80mm Z-Report PDF
+            Download PDF (80mm)
           </button>
         </div>
       </div>

@@ -6,13 +6,13 @@ const {
   getPatientHistory,
   deletePatient
 } = require('../controllers/patient.controller');
-const { requireAuth } = require('../middleware/auth.middleware');
+const { requireAuth, requireRole } = require('../middleware/auth.middleware');
 
 router.use(requireAuth);
 
 router.get('/', getPatients);
 router.get('/search', searchPatients);
 router.get('/:id/history', getPatientHistory);
-router.delete('/:id', deletePatient);
+router.delete('/:id', requireRole('owner'), deletePatient);
 
 module.exports = router;

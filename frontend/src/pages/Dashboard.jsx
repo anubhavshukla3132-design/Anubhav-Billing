@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../components/Toast.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
-import CommandPalette from '../components/CommandPalette.jsx';
+import { IconArrowLeft, IconEye, IconSun, IconMoon } from '../components/Icons.jsx';
 import { API_BASE } from '../config.js';
 import {
   ITEMS_PER_PAGE,
@@ -101,8 +101,6 @@ function Dashboard() {
   const [printFormat, setPrintFormat] = useState('a4');
   const [storePanelOpen, setStorePanelOpen] = useState(false);
   const [showLivePreview, setShowLivePreview] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [barcodeQuery, setBarcodeQuery] = useState('');
   const [suggestions, setSuggestions] = useState({});
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState({});
   const [patientSuggestions, setPatientSuggestions] = useState([]);
@@ -117,7 +115,6 @@ function Dashboard() {
   const medSearchControllers = useRef({});
   const medSearchCache = useRef(new Map());
   const patSearchTimer = useRef(null);
-  const barcodeInputRef = useRef(null);
   const pdfUrlRef = useRef(null);
 
   useEffect(() => {
@@ -420,67 +417,6 @@ function Dashboard() {
     setSuggestions((prev) => ({ ...prev, [idx]: [] }));
   };
 
-  const handleBarcodeScanSubmit = async (e) => {
-    e.preventDefault();
-    const code = barcodeQuery.trim();
-    if (!code) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/medicines/search?q=${encodeURIComponent(code)}`, {
-        credentials: 'include'
-      });
-      if (!res.ok) return;
-      const list = await res.json();
-      if (!list.length) {
-        toast.warning(`No medicine found for "${code}"`);
-        return;
-      }
-      const med = list[0];
-      // If same medicineId already exists in table, increment qty; else fill first empty row or append
-      const existingIdx = items.findIndex((it) => it.medicineId && it.medicineId === med._id);
-      if (existingIdx !== -1) {
-        const nextQty = (Number(items[existingIdx].quantity) || 0) + 1;
-        updateItem(existingIdx, 'quantity', String(nextQty));
-        toast.success(`+1 ${med.name} (Qty: ${nextQty})`);
-      } else {
-        const emptyIdx = items.findIndex((it) => !it.productName || !it.productName.trim());
-        if (emptyIdx !== -1) {
-          selectMedicine(emptyIdx, med, '1');
-        } else {
-          if (items.length >= MAX_BILL_ITEMS) {
-            toast.warning(`Maximum ${MAX_BILL_ITEMS} medicines allowed per bill (${MAX_PAGES_PER_BILL} A4 pages). Please create a new bill.`);
-            return;
-          }
-          setItems((prev) => [
-            ...prev,
-            {
-              ...blankItem(),
-              medicineId: med._id || '',
-              productName: med.name,
-              mrp: med.price ?? '',
-              packing: med.packing || '10 T',
-              batchNo: med.batchNo || 'NA',
-              exp: med.exp || '12/26',
-              hsn: med.hsn || '',
-              gstRate: med.gstRate ?? '',
-              quantity: '1',
-              stock: typeof med.stock === 'number' ? med.stock : null,
-              amount: computeAmount({
-                quantity: 1,
-                mrp: med.price,
-                packing: med.packing || '10 T',
-                discount: 0
-              })
-            }
-          ]);
-        }
-        toast.success(`Added ${med.name} (${med.batchNo})`);
-      }
-      setBarcodeQuery('');
-    } catch (_e) {
-      toast.error('Barcode lookup failed');
-    }
-  };
-
   const addRow = () => {
     setItems((prev) => {
       if (prev.length >= MAX_BILL_ITEMS) {
@@ -652,7 +588,6 @@ function Dashboard() {
         setStorePanelOpen(false);
         setShowPdfPopup(false);
         setShowConfirmGenerate(false);
-        setCmdOpen(false);
         setSuggestions({});
       }
     };
@@ -715,41 +650,37 @@ function Dashboard() {
       <header className="toolbar">
         <div className="toolbar-right" style={{ width: '100%', justifyContent: 'space-between', display: 'flex', gap: '8px', alignItems: 'center' }}>
           <button
-            className="btn btn-sm btn-store"
+            className="btn btn-sm btn-outline"
             onClick={() => navigate('/')}
-            style={{ fontWeight: 700 }}
           >
-            ← Dashboard
+            <IconArrowLeft size={14} />
+            <span>Dashboard</span>
           </button>
-          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button
-              className="btn btn-sm btn-muted"
-              onClick={() => setCmdOpen(true)}
-              title="Command Palette (Cmd+K)"
-            >
-              ⌘K <span className="hide-mobile" style={{ marginLeft: '4px' }}>Jump</span>
-            </button>
-            <button
-              className={`btn btn-sm ${showLivePreview ? 'btn-primary' : 'btn-muted'}`}
+              className={`btn btn-sm ${showLivePreview ? 'btn-primary' : 'btn-outline'}`}
               onClick={() => setShowLivePreview((v) => !v)}
             >
-              👁️ <span className="hide-mobile" style={{ marginLeft: '4px' }}>Live</span> Preview
+              <IconEye size={14} />
+              <span><span className="hide-mobile">Live </span>Preview</span>
             </button>
             <button
-              className="btn btn-sm btn-store"
+              className="btn btn-sm btn-outline"
               onClick={() => setStorePanelOpen(true)}
             >
-              Store <span className="hide-mobile" style={{ marginLeft: '4px' }}>Details</span>
+              Store <span className="hide-mobile">Details</span>
             </button>
             {currentUser && (
-              <span className="role-pill hide-mobile">{currentUser.role === 'owner' ? '👑 Owner' : '👤 Staff'}</span>
+              <span className="role-pill hide-mobile">{currentUser.role === 'owner' ? 'Owner' : 'Staff'}</span>
             )}
             <button
-              className={`dark-mode-toggle ${dark ? 'active' : ''}`}
+              type="button"
+              className="icon-btn"
               onClick={toggleDark}
-              title={dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              title={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label="Toggle theme"
             >
-              <span className="toggle-knob">{dark ? '🌙' : '☀️'}</span>
+              {dark ? <IconSun size={15} /> : <IconMoon size={15} />}
             </button>
           </div>
         </div>
@@ -824,7 +755,7 @@ function Dashboard() {
             </div>
           </aside>
 
-          {/* Shortcut & Barcode Quick-Scan Bar */}
+          {/* Store & Bill Header Bar */}
           <section className="card chip-bar">
             <div>
               <div className="chip-title">Store</div>
@@ -833,22 +764,8 @@ function Dashboard() {
                 <span><kbd>F2</kbd> Medicine</span>
                 <span><kbd>F4</kbd> +Row</span>
                 <span><kbd>⌘/Ctrl+Enter</kbd> PDF</span>
-                <span><kbd>⌘K</kbd> Jump</span>
               </div>
             </div>
-            <form onSubmit={handleBarcodeScanSubmit} style={{ display: 'flex', gap: '8px', alignItems: 'center', flex: '1 1 240px', maxWidth: '340px' }}>
-              <input
-                ref={barcodeInputRef}
-                type="text"
-                value={barcodeQuery}
-                onChange={(e) => setBarcodeQuery(e.target.value)}
-                placeholder="📷 Scan barcode / quick-add..."
-                style={{ height: '40px' }}
-              />
-              <button type="submit" className="btn btn-sm btn-primary" style={{ height: '40px' }}>
-                Add
-              </button>
-            </form>
             <div className="chip-input">
               <div className="chip-title">Bill No</div>
               <input
@@ -1273,7 +1190,7 @@ function Dashboard() {
           <aside className="card live-preview-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
               <span className="eyebrow">
-                {printFormat === 'thermal' ? '🧾 80mm Thermal Preview' : '📄 Live Invoice Preview'}
+                {printFormat === 'thermal' ? '80mm Thermal Preview' : 'A4 Bill Preview'}
               </span>
               <button className="btn btn-sm btn-muted" onClick={() => setShowLivePreview(false)}>
                 ✕
@@ -1497,7 +1414,7 @@ function Dashboard() {
                         }
                       }}
                     >
-                      📲 Send on WhatsApp{waPhone ? ` (+${waPhone})` : ''}
+                      Send on WhatsApp{waPhone ? ` (+${waPhone})` : ''}
                     </button>
                     <div style={{ fontSize: '11.5px', color: '#94a3b8', textAlign: 'center', marginTop: '-6px' }}>
                       {waPhone
@@ -1519,7 +1436,7 @@ function Dashboard() {
                     )
                   }
                 >
-                  📤 Share PDF File
+                  Share PDF File
                 </button>
               )}
 
@@ -1534,7 +1451,7 @@ function Dashboard() {
                   }
                 }}
               >
-                🖨️ Print Invoice
+                Print Invoice
               </button>
               <button className="pdf-btn-new" onClick={clearPdfPreview}>
                 Create New Bill
@@ -1543,12 +1460,6 @@ function Dashboard() {
           </div>
         </div>
       )}
-
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        onToggleDark={toggleDark}
-      />
     </div>
   );
 }

@@ -5,7 +5,7 @@ const { createRateLimiter } = require('../middleware/security.middleware');
 
 const loginLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 25,
+  max: 10,
   message: 'Too many login attempts. Please wait 15 minutes and try again.'
 });
 

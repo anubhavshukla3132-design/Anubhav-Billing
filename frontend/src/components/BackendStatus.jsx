@@ -57,7 +57,11 @@ const BackendStatus = ({ children }) => {
     return (
       <div className="wakeup-container">
         <div className="wakeup-card">
-          <div className="wakeup-icon pulse">🩺</div>
+          <img
+            src="/logo.png"
+            alt="MedBill Pro"
+            style={{ width: '56px', height: '56px', borderRadius: '14px', margin: '0 auto 18px', display: 'block', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.12)' }}
+          />
           <h1 className="wakeup-title">Starting Services</h1>
           <p className="wakeup-subtitle">
             The system is waking up from a deep sleep. This usually happens on the first visit. Hang tight!

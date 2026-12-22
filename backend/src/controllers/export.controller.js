@@ -3,6 +3,25 @@ const Medicine = require('../models/Medicine');
 const { Parser } = require('json2csv');
 const { round2 } = require('../utils/billingMath');
 
+// Prevent CSV formula injection when opened in Excel / Google Sheets
+function csvSafe(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return val;
+  const str = String(val);
+  if (/^[=+\-@\t\r]/.test(str)) return `'${str}`;
+  return str;
+}
+
+function sanitizeRowsForCsv(rows) {
+  return rows.map((row) => {
+    const out = {};
+    for (const [k, v] of Object.entries(row)) {
+      out[k] = csvSafe(v);
+    }
+    return out;
+  });
+}
+
 exports.exportBills = async (_req, res) => {
   try {
     const bills = await Bill.find().populate('patient').sort({ createdAt: -1 }).lean();
@@ -32,7 +51,7 @@ exports.exportBills = async (_req, res) => {
       'Created By'
     ];
     const json2csv = new Parser({ fields });
-    const csv = json2csv.parse(formattedBills);
+    const csv = json2csv.parse(sanitizeRowsForCsv(formattedBills));
 
     res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment('MedBill_Pro_Invoices.csv');
@@ -78,7 +97,7 @@ exports.exportMedicines = async (_req, res) => {
       'Updated On'
     ];
     const json2csv = new Parser({ fields });
-    const csv = json2csv.parse(formattedMeds);
+    const csv = json2csv.parse(sanitizeRowsForCsv(formattedMeds));
 
     res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment('MedBill_Pro_Inventory.csv');
@@ -176,7 +195,7 @@ exports.exportGstr1 = async (req, res) => {
       return res.json({ from, to, fields, rows, summary });
     }
 
-    const csv = new Parser({ fields }).parse(rows);
+    const csv = new Parser({ fields }).parse(sanitizeRowsForCsv(rows));
     res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment(`MedBill_Pro_GSTR1_HSN_Summary_${from || 'all'}.csv`);
     return res.send(csv);
@@ -252,7 +271,7 @@ exports.exportScheduleH1 = async (req, res) => {
       return res.json({ from, to, fields, rows, summary });
     }
 
-    const csv = new Parser({ fields }).parse(rows);
+    const csv = new Parser({ fields }).parse(sanitizeRowsForCsv(rows));
     res.header('Content-Type', 'text/csv; charset=utf-8');
     res.attachment(`Schedule_H1_Register_${from || 'all'}.csv`);
     return res.send(csv);

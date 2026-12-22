@@ -85,12 +85,12 @@ function PurchaseModal({ open, onClose, onSaved, toast }) {
         <button className="pdf-popup-close" onClick={onClose}>
           ✕
         </button>
-        <h3 style={{ margin: '0 0 14px', fontSize: '1.25rem' }}>📦 New Stock-In / Purchase Invoice</h3>
+        <h3 style={{ margin: '0 0 14px', fontSize: '1.2rem' }}>Add Purchase Bill (Stock-In)</h3>
 
         <form onSubmit={handleSubmit}>
           <div className="grid grid-4" style={{ gap: '10px', marginBottom: '14px' }}>
             <label>
-              Distributor / Supplier *
+              Supplier Name *
               <input
                 value={supplierName}
                 onChange={(e) => setSupplierName(e.target.value)}

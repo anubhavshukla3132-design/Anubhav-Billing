@@ -8,15 +8,15 @@ const {
   deleteMedicine,
   importMedicines
 } = require('../controllers/medicine.controller');
-const { requireAuth } = require('../middleware/auth.middleware');
+const { requireAuth, requireRole } = require('../middleware/auth.middleware');
 
 router.use(requireAuth);
 
 router.get('/', getMedicines);
 router.get('/search', searchMedicines);
 router.post('/', addMedicine);
-router.post('/import', importMedicines);
+router.post('/import', requireRole('owner'), importMedicines);
 router.put('/:id', updateMedicine);
-router.delete('/:id', deleteMedicine);
+router.delete('/:id', requireRole('owner'), deleteMedicine);
 
 module.exports = router;

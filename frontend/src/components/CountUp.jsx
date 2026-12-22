@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 
-export default function CountUp({ end, duration = 1200, prefix = '', suffix = '', decimals = 2 }) {
+export default function CountUp({ end, duration = 500, prefix = '', suffix = '', decimals = 2 }) {
   const [value, setValue] = useState(0);
   const rafRef = useRef(null);
   const startTimeRef = useRef(null);
@@ -25,5 +25,10 @@ export default function CountUp({ end, duration = 1200, prefix = '', suffix = ''
     return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
   }, [end, duration]);
 
-  return <>{prefix}{value.toFixed(decimals)}{suffix}</>;
+  const formatted = Number(value).toLocaleString('en-IN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  });
+
+  return <>{prefix}{formatted}{suffix}</>;
 }

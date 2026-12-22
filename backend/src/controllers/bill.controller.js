@@ -3,6 +3,7 @@ const Patient = require('../models/Patient');
 const Medicine = require('../models/Medicine');
 const { escapeRegex, round2, unitsPerPack } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 // Get all bills with search, Khata filter, date & status filtering, and DB pagination
 exports.getBills = async (req, res) => {
@@ -37,10 +38,24 @@ exports.getBills = async (req, res) => {
       ];
     }
 
+    const andFilters = [];
+    if (query.$or) {
+      andFilters.push({ $or: query.$or });
+      delete query.$or;
+    }
+
     if (khataOnly) {
       query.paymentStatus = { $in: ['Pending', 'Partial'] };
-    } else if (paymentStatus && ['Paid', 'Pending', 'Partial'].includes(paymentStatus)) {
+    } else if (paymentStatus === 'Paid') {
+      andFilters.push({ $or: [{ paymentStatus: 'Paid' }, { paymentStatus: { $exists: false } }] });
+    } else if (paymentStatus && ['Pending', 'Partial'].includes(paymentStatus)) {
       query.paymentStatus = paymentStatus;
+    }
+
+    if (andFilters.length === 1) {
+      Object.assign(query, andFilters[0]);
+    } else if (andFilters.length > 1) {
+      query.$and = andFilters;
     }
 
     if (from || to) {
@@ -138,6 +153,7 @@ exports.updateBillPayment = async (req, res) => {
     }
 
     await bill.save();
+    invalidateAnalyticsCache();
     await logAudit({
       req,
       action: 'PAYMENT_COLLECTED',
@@ -231,6 +247,7 @@ exports.returnBillItems = async (req, res) => {
     });
 
     await bill.save();
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,
@@ -268,6 +285,8 @@ exports.deleteBill = async (req, res) => {
         }
       }
     }
+
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,

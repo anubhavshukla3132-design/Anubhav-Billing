@@ -7,7 +7,7 @@ function getStoreLogoDataUri() {
   if (cachedLogoDataUri !== null) return cachedLogoDataUri;
   try {
     const iconPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'icons', 'icon-192.png');
-    const fallbackPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'Anubhav.png');
+    const fallbackPath = path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'logo.png');
     const logoPath = fs.existsSync(iconPath) ? iconPath : fallbackPath;
     if (fs.existsSync(logoPath)) {
       const b64 = fs.readFileSync(logoPath).toString('base64');

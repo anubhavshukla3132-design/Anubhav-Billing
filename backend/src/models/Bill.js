@@ -91,5 +91,6 @@ const billSchema = new mongoose.Schema({
 
 billSchema.index({ patient: 1, createdAt: -1 });
 billSchema.index({ paymentStatus: 1, createdAt: -1 });
+billSchema.index({ doctorName: 1 });
 
 module.exports = mongoose.model('Bill', billSchema);

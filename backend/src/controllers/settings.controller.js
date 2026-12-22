@@ -4,13 +4,22 @@ const Patient = require('../models/Patient');
 const Bill = require('../models/Bill');
 const Purchase = require('../models/Purchase');
 const { logAudit } = require('../utils/auditLogger');
+const {
+  getCachedSettings,
+  setCachedSettings,
+  invalidateSettingsCache,
+  invalidateAnalyticsCache
+} = require('../utils/appCache');
 
 async function getOrCreateSettings() {
+  const cached = getCachedSettings();
+  if (cached) return cached;
   let doc = await Settings.findOne({ key: 'default' }).lean();
   if (!doc) {
     const created = await Settings.create({ key: 'default' });
     doc = created.toObject();
   }
+  setCachedSettings(doc);
   return doc;
 }
 
@@ -82,6 +91,8 @@ const updateSettings = async (req, res) => {
       { $set: updates, $setOnInsert: { key: 'default' } },
       { upsert: true, new: true }
     );
+    setCachedSettings(updated.toObject());
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,
@@ -189,6 +200,9 @@ const restoreBackup = async (req, res) => {
         restoredCounts.purchases += 1;
       }
     }
+
+    invalidateSettingsCache();
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,

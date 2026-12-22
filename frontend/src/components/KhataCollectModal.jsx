@@ -57,9 +57,9 @@ function KhataCollectModal({ bill, onClose, onSuccess, toast }) {
         <button className="pdf-popup-close" onClick={onClose}>
           ✕
         </button>
-        <h3 style={{ margin: '0 0 6px', fontSize: '1.2rem' }}>💰 Collect Khata Payment</h3>
+        <h3 style={{ margin: '0 0 6px', fontSize: '1.2rem' }}>Collect Due Payment</h3>
         <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
-          Invoice <strong>{bill.invoiceNumber}</strong> • Balance Due: <strong>₹ {remaining.toFixed(2)}</strong>
+          Bill <strong>{bill.invoiceNumber}</strong> · Balance Due: <strong>₹ {remaining.toFixed(2)}</strong>
         </p>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

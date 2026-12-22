@@ -2,6 +2,7 @@ const Purchase = require('../models/Purchase');
 const Medicine = require('../models/Medicine');
 const { escapeRegex, round2 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 const listPurchases = async (req, res) => {
   try {
@@ -142,6 +143,8 @@ const createPurchase = async (req, res) => {
       createdBy: req.session?.user?.username || 'Admin'
     });
 
+    invalidateAnalyticsCache();
+
     await logAudit({
       req,
       action: 'PURCHASE_ADDED',
@@ -172,6 +175,8 @@ const deletePurchase = async (req, res) => {
         }
       }
     }
+
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,

@@ -1,6 +1,7 @@
 const Medicine = require('../models/Medicine');
 const { escapeRegex, getExpiryStatus, parseExpiryDate } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 // Sort batches using FEFO (First Expiry, First Out):
 // 1) In-stock & non-expired first, earliest expiry date first
@@ -200,6 +201,7 @@ const addMedicine = async (req, res) => {
       scheduleType,
       gstRate: Number.isFinite(gstRate) ? Math.min(100, Math.max(0, gstRate)) : 0
     });
+    invalidateAnalyticsCache();
     res.status(201).json(newMedicine);
   } catch (error) {
     console.error('Error in addMedicine:', error);
@@ -304,6 +306,7 @@ const updateMedicine = async (req, res) => {
 
     const updated = await Medicine.findByIdAndUpdate(req.params.id, { $set: updates }, { new: true, runValidators: true });
     if (!updated) return res.status(404).json({ error: 'Medicine not found' });
+    invalidateAnalyticsCache();
     res.status(200).json(updated);
   } catch (error) {
     if (error.code === 11000) {
@@ -321,6 +324,7 @@ const deleteMedicine = async (req, res) => {
   try {
     const deleted = await Medicine.findByIdAndDelete(req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Medicine not found' });
+    invalidateAnalyticsCache();
     await logAudit({ req, action: 'MEDICINE_DELETED', target: deleted.name, details: `Batch ${deleted.batchNo}` });
     res.status(200).json({ message: 'Medicine deleted successfully' });
   } catch (error) {
@@ -385,6 +389,8 @@ const importMedicines = async (req, res) => {
         inserted += 1;
       }
     }
+
+    invalidateAnalyticsCache();
 
     await logAudit({
       req,

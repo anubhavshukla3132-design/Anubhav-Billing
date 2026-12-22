@@ -18,6 +18,7 @@ const {
   round2
 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 async function generateUpiQr(upiId, storeName, amount) {
   try {
@@ -313,6 +314,8 @@ async function generatePDF(req, res) {
         },
         { upsert: true, new: true }
       );
+
+      invalidateAnalyticsCache();
 
       await logAudit({
         req,

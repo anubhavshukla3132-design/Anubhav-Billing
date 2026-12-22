@@ -1,11 +1,20 @@
 function securityHeaders(_req, res, next) {
+  const isProd = process.env.NODE_ENV === 'production';
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  if (isProd) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.removeHeader('X-Powered-By');
   next();
 }
+
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function sanitizeObjectInPlace(obj) {
   if (!obj || typeof obj !== 'object') return;
@@ -14,7 +23,7 @@ function sanitizeObjectInPlace(obj) {
     return;
   }
   for (const key of Object.keys(obj)) {
-    if (key.startsWith('$') || key.includes('.')) {
+    if (DANGEROUS_KEYS.has(key) || key.startsWith('$') || key.includes('.')) {
       delete obj[key];
       continue;
     }
