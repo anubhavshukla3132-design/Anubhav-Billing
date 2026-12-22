@@ -3,19 +3,21 @@ const Patient = require('../models/Patient');
 const Medicine = require('../models/Medicine');
 const { escapeRegex, round2, unitsPerPack } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
-const { invalidateAnalyticsCache } = require('../utils/appCache');
+const {
+  invalidateAnalyticsCache,
+  getCachedDoctors,
+  setCachedDoctors,
+  invalidateDoctorCache
+} = require('../utils/appCache');
 
 // Get unique doctor names from past bills for autocomplete (deduped case-insensitively)
-const doctorSearchCache = new Map();
-const DOCTOR_CACHE_TTL_MS = 30 * 1000;
-
 exports.searchDoctors = async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     const cacheKey = q.toLowerCase();
-    const cached = doctorSearchCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < DOCTOR_CACHE_TTL_MS) {
-      return res.json(cached.data);
+    const cached = getCachedDoctors(cacheKey);
+    if (cached) {
+      return res.json(cached);
     }
 
     const match = {
@@ -41,11 +43,7 @@ exports.searchDoctors = async (req, res) => {
       { $project: { _id: 0, name: 1, count: 1 } }
     ]);
 
-    if (doctorSearchCache.size >= 50) {
-      const oldestKey = doctorSearchCache.keys().next().value;
-      doctorSearchCache.delete(oldestKey);
-    }
-    doctorSearchCache.set(cacheKey, { data: results, ts: Date.now() });
+    setCachedDoctors(cacheKey, results);
     return res.json(results);
   } catch (error) {
     console.error('Error searching doctors:', error);
@@ -335,7 +333,7 @@ exports.deleteBill = async (req, res) => {
     }
 
     invalidateAnalyticsCache();
-    doctorSearchCache.clear();
+    invalidateDoctorCache();
 
     await logAudit({
       req,

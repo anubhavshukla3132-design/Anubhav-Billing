@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../components/Toast.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
+import ConfirmModal from '../components/ConfirmModal.jsx';
 import { IconArrowLeft, IconEye, IconSun, IconMoon } from '../components/Icons.jsx';
 import { API_BASE } from '../config.js';
 import {
@@ -112,6 +113,7 @@ function Dashboard() {
   const [pdfBlob, setPdfBlob] = useState(null);
   const [showPdfPopup, setShowPdfPopup] = useState(false);
   const [showConfirmGenerate, setShowConfirmGenerate] = useState(false);
+  const [showConfirmReset, setShowConfirmReset] = useState(false);
   const [lastBillSnapshot, setLastBillSnapshot] = useState(null);
 
   const medSearchTimers = useRef({});
@@ -606,8 +608,8 @@ function Dashboard() {
     }
   };
 
-  const handleReset = (force = false) => {
-    if (!force && !window.confirm('Reset all fields?')) return;
+  const performReset = () => {
+    setShowConfirmReset(false);
     toast.info('Form reset successfully');
     setForm(getDefaultForm(storeSettings));
     setItems(Array.from({ length: 5 }, () => blankItem()));
@@ -617,17 +619,20 @@ function Dashboard() {
     fetchNextBillNo();
   };
 
+  const handleReset = (force = false) => {
+    if (!force) {
+      setShowConfirmReset(true);
+      return;
+    }
+    performReset();
+  };
+
   // Global Keyboard-First POS Shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCmdOpen((v) => !v);
-        return;
-      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
-        if (!generating && !showPdfPopup && !showConfirmGenerate) requestGenerate();
+        if (!generating && !showPdfPopup && !showConfirmGenerate && !showConfirmReset) requestGenerate();
         return;
       }
       if (e.key === 'F2') {
@@ -651,6 +656,7 @@ function Dashboard() {
         setStorePanelOpen(false);
         setShowPdfPopup(false);
         setShowConfirmGenerate(false);
+        setShowConfirmReset(false);
         setSuggestions({});
         setShowPatientDropdown(false);
         setShowDoctorDropdown(false);
@@ -926,7 +932,10 @@ function Dashboard() {
               </label>
             </div>
 
-            <div className="grid grid-3 payment-details-grid" style={{ marginTop: '12px' }}>
+            <div
+              className={`grid ${form.paymentStatus === 'Partial' ? 'grid-4 partial-grid' : 'grid-3'} payment-details-grid`}
+              style={{ marginTop: '12px' }}
+            >
               <label>
                 Payment Mode
                 <select
@@ -952,7 +961,7 @@ function Dashboard() {
                   <option value="Partial">Partial</option>
                 </select>
               </label>
-              {form.paymentStatus === 'Partial' ? (
+              {form.paymentStatus === 'Partial' && (
                 <label>
                   Amount Paid Now (₹)
                   <input
@@ -964,19 +973,18 @@ function Dashboard() {
                     placeholder="Paid amount"
                   />
                 </label>
-              ) : (
-                <label>
-                  Print Paper Size
-                  <select
-                    className="styled-select"
-                    value={printFormat}
-                    onChange={(e) => setPrintFormat(e.target.value)}
-                  >
-                    <option value="a4">A4 Full Invoice</option>
-                    <option value="thermal">80mm Thermal Receipt</option>
-                  </select>
-                </label>
               )}
+              <label>
+                Print Paper Size
+                <select
+                  className="styled-select"
+                  value={printFormat}
+                  onChange={(e) => setPrintFormat(e.target.value)}
+                >
+                  <option value="a4">A4 Full Invoice</option>
+                  <option value="thermal">80mm Thermal Receipt</option>
+                </select>
+              </label>
             </div>
 
             <div className="grid grid-1 prescription-wrap">
@@ -1549,6 +1557,16 @@ function Dashboard() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={showConfirmReset}
+        title="Reset billing form?"
+        message="All entered patient details and medicine rows for this draft bill will be cleared."
+        confirmLabel="Reset Form"
+        danger
+        onCancel={() => setShowConfirmReset(false)}
+        onConfirm={performReset}
+      />
     </div>
   );
 }

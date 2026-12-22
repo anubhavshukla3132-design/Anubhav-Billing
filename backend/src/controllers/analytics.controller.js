@@ -145,17 +145,27 @@ async function computeAnalytics(isOwner) {
   ]);
 
   const topDoctorsPromise = Bill.aggregate([
-    { $match: { doctorName: { $exists: true, $ne: '' } } },
-    { $project: { _id: 0, doctorName: 1, finalTotal: 1, returnedTotal: 1 } },
+    { $match: { doctorName: { $exists: true, $type: 'string', $ne: '' } } },
+    {
+      $project: {
+        _id: 0,
+        raw: { $trim: { input: '$doctorName' } },
+        finalTotal: 1,
+        returnedTotal: 1
+      }
+    },
+    { $match: { raw: { $nin: ['', '-', 'N/A', 'n/a', 'Dr', 'dr', 'DR', 'Dr.', 'dr.'] } } },
     {
       $group: {
-        _id: '$doctorName',
+        _id: { $toLower: '$raw' },
+        name: { $first: '$raw' },
         prescriptions: { $sum: 1 },
         revenue: { $sum: { $subtract: ['$finalTotal', { $ifNull: ['$returnedTotal', 0] }] } }
       }
     },
     { $sort: { revenue: -1 } },
-    { $limit: 5 }
+    { $limit: 5 },
+    { $project: { _id: '$name', prescriptions: 1, revenue: 1 } }
   ]);
 
   const [revenueData, lowStock, allMedsForExpiry, recentBills, topMedicines, topDoctors] = await Promise.all([
@@ -270,6 +280,7 @@ async function buildZReportData(dateStr, isOwner) {
   let digitalTotal = 0;
   let creditTotal = 0;
   const modeMap = new Map();
+  const staffMap = new Map();
 
   for (const b of bills) {
     const netBill = Math.max(0, round2((b.finalTotal || 0) - (b.returnedTotal || 0)));
@@ -285,20 +296,49 @@ async function buildZReportData(dateStr, isOwner) {
     entry.total = round2(entry.total + netBill);
     modeMap.set(mode, entry);
 
+    const staffUser = String(b.createdBy || 'Admin').trim() || 'Admin';
+    const staffEntry = staffMap.get(staffUser) || {
+      user: staffUser,
+      billCount: 0,
+      totalSales: 0,
+      cashTotal: 0,
+      digitalTotal: 0,
+      creditTotal: 0
+    };
+    staffEntry.billCount += 1;
+    staffEntry.totalSales = round2(staffEntry.totalSales + netBill);
+
     if (b.paymentStatus === 'Pending') {
       creditTotal = round2(creditTotal + netBill);
+      staffEntry.creditTotal = round2(staffEntry.creditTotal + netBill);
     } else if (b.paymentStatus === 'Partial') {
       const paid = Math.min(netBill, b.paidAmount || 0);
       const due = Math.max(0, round2(netBill - paid));
       creditTotal = round2(creditTotal + due);
-      if (mode === 'UPI' || mode === 'Card') digitalTotal = round2(digitalTotal + paid);
-      else cashTotal = round2(cashTotal + paid);
+      staffEntry.creditTotal = round2(staffEntry.creditTotal + due);
+      if (mode === 'UPI' || mode === 'Card') {
+        digitalTotal = round2(digitalTotal + paid);
+        staffEntry.digitalTotal = round2(staffEntry.digitalTotal + paid);
+      } else {
+        cashTotal = round2(cashTotal + paid);
+        staffEntry.cashTotal = round2(staffEntry.cashTotal + paid);
+      }
     } else {
-      if (mode === 'UPI' || mode === 'Card') digitalTotal = round2(digitalTotal + netBill);
-      else if (mode === 'Credit') creditTotal = round2(creditTotal + netBill);
-      else cashTotal = round2(cashTotal + netBill);
+      if (mode === 'UPI' || mode === 'Card') {
+        digitalTotal = round2(digitalTotal + netBill);
+        staffEntry.digitalTotal = round2(staffEntry.digitalTotal + netBill);
+      } else if (mode === 'Credit') {
+        creditTotal = round2(creditTotal + netBill);
+        staffEntry.creditTotal = round2(staffEntry.creditTotal + netBill);
+      } else {
+        cashTotal = round2(cashTotal + netBill);
+        staffEntry.cashTotal = round2(staffEntry.cashTotal + netBill);
+      }
     }
+    staffMap.set(staffUser, staffEntry);
   }
+
+  const staffBreakdown = Array.from(staffMap.values()).sort((a, b) => b.totalSales - a.totalSales);
 
   return {
     date: resolvedDate,
@@ -308,7 +348,7 @@ async function buildZReportData(dateStr, isOwner) {
     totalReturned: round2(totalReturned),
     netSales: round2(Math.max(0, grossSales - totalDiscount - totalReturned)),
     totalGst: round2(totalGst),
-    ...(isOwner ? { estimatedProfit: round2(estimatedProfit) } : {}),
+    ...(isOwner ? { estimatedProfit: round2(estimatedProfit), staffBreakdown } : {}),
     cashTotal,
     digitalTotal,
     creditTotal,

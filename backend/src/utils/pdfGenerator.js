@@ -814,8 +814,10 @@ async function generateThermalBillPdf(data) {
  */
 async function generateZReportPdf(report, settings = {}) {
   const modes = report.paymentModes || [];
+  const staffRows = Array.isArray(report.staffBreakdown) ? report.staffBreakdown : [];
   const widthPt = 226.77;
-  const estimatedHeight = Math.max(360, 290 + modes.length * 16);
+  const staffSectionH = staffRows.length > 0 ? 42 + staffRows.length * 22 : 0;
+  const estimatedHeight = Math.max(360, 295 + modes.length * 16 + staffSectionH);
 
   const doc = new PDFDocument({
     size: [widthPt, estimatedHeight],
@@ -889,6 +891,28 @@ async function generateZReportPdf(report, settings = {}) {
     drawRow('Cash Collected', `Rs.${fmtAmount(report.cashTotal)}`, true);
     drawRow('UPI / Card Collected', `Rs.${fmtAmount(report.digitalTotal)}`, true);
     drawRow('Credit (Due)', `Rs.${fmtAmount(report.creditTotal)}`, true);
+
+    if (staffRows.length > 0) {
+      y += 3;
+      hr();
+      doc.font('Courier-Bold').fontSize(8.2).text('STAFF COLLECTION', x, y, { width: w, align: 'center' });
+      y = doc.y + 4;
+      staffRows.forEach((s) => {
+        doc.font('Courier-Bold').fontSize(7.6)
+          .text(`${String(s.user || 'Admin')} (${s.billCount || 0})`, x, y, { width: 120, ellipsis: true })
+          .text(`Rs.${fmtAmount(s.totalSales)}`, x + 120, y, { width: w - 120, align: 'right' });
+        y = doc.y + 1;
+        doc.font('Courier').fontSize(6.6)
+          .text(
+            `Cash:${fmtAmount(s.cashTotal)}  UPI:${fmtAmount(s.digitalTotal)}  Due:${fmtAmount(s.creditTotal)}`,
+            x,
+            y,
+            { width: w }
+          );
+        y = doc.y + 3;
+      });
+    }
+
     y += 3;
     hr();
 

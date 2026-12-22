@@ -1,8 +1,10 @@
 const ANALYTICS_TTL_MS = 30 * 1000;
 const SETTINGS_TTL_MS = 60 * 1000;
+const DOCTOR_CACHE_TTL_MS = 30 * 1000;
 
 const analyticsCache = new Map();
 const analyticsInFlight = new Map();
+const doctorSearchCache = new Map();
 
 let settingsCache = null;
 
@@ -36,6 +38,26 @@ function invalidateAnalyticsCache() {
   analyticsCache.clear();
 }
 
+function getCachedDoctors(key, ttlMs = DOCTOR_CACHE_TTL_MS) {
+  const cached = doctorSearchCache.get(key);
+  if (cached && Date.now() - cached.ts < ttlMs) {
+    return cached.data;
+  }
+  return null;
+}
+
+function setCachedDoctors(key, data) {
+  if (doctorSearchCache.size >= 50) {
+    const oldestKey = doctorSearchCache.keys().next().value;
+    doctorSearchCache.delete(oldestKey);
+  }
+  doctorSearchCache.set(key, { data, ts: Date.now() });
+}
+
+function invalidateDoctorCache() {
+  doctorSearchCache.clear();
+}
+
 function getCachedSettings(ttlMs = SETTINGS_TTL_MS) {
   if (settingsCache && Date.now() - settingsCache.ts < ttlMs) {
     return settingsCache.data;
@@ -56,6 +78,9 @@ function invalidateSettingsCache() {
 module.exports = {
   getCachedAnalytics,
   invalidateAnalyticsCache,
+  getCachedDoctors,
+  setCachedDoctors,
+  invalidateDoctorCache,
   getCachedSettings,
   setCachedSettings,
   invalidateSettingsCache

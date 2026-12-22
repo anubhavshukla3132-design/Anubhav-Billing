@@ -1,5 +1,6 @@
 const Medicine = require('../models/Medicine');
-const { escapeRegex, getExpiryStatus, parseExpiryDate } = require('../utils/billingMath');
+const { getOrCreateSettings } = require('./settings.controller');
+const { escapeRegex, getExpiryStatus, parseExpiryDate, round2 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
 const { invalidateAnalyticsCache } = require('../utils/appCache');
 
@@ -218,40 +219,108 @@ const getMedicines = async (req, res) => {
     const filter = String(req.query.filter || 'all').trim();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const isOwner = (req.session?.user?.role || 'owner') === 'owner';
+
+    const settings = await getOrCreateSettings().catch(() => ({ lowStockThreshold: 20 }));
+    const lowStockThreshold = Number(settings?.lowStockThreshold) > 0 ? Number(settings.lowStockThreshold) : 20;
 
     const query = {};
+    const andClauses = [];
     if (search) {
       const safe = escapeRegex(search);
-      query.$or = [
-        { name: { $regex: safe, $options: 'i' } },
-        { batchNo: { $regex: safe, $options: 'i' } },
-        { barcode: { $regex: safe, $options: 'i' } },
-        { hsn: { $regex: safe, $options: 'i' } }
-      ];
+      andClauses.push({
+        $or: [
+          { name: { $regex: safe, $options: 'i' } },
+          { batchNo: { $regex: safe, $options: 'i' } },
+          { barcode: { $regex: safe, $options: 'i' } },
+          { hsn: { $regex: safe, $options: 'i' } }
+        ]
+      });
     }
 
     if (filter === 'schedule_h1') {
       query.scheduleType = { $in: ['H', 'H1', 'X'] };
+    } else if (filter === 'missing_cost') {
+      andClauses.push({
+        $or: [{ purchasePrice: { $exists: false } }, { purchasePrice: { $lte: 0 } }]
+      });
     }
 
+    if (andClauses.length === 1) {
+      Object.assign(query, andClauses[0]);
+    } else if (andClauses.length > 1) {
+      query.$and = andClauses;
+    }
+
+    const summaryPromise = isOwner
+      ? Medicine.aggregate([
+          {
+            $group: {
+              _id: null,
+              totalSkus: { $sum: 1 },
+              missingCostCount: {
+                $sum: {
+                  $cond: [{ $lte: [{ $ifNull: ['$purchasePrice', 0] }, 0] }, 1, 0]
+                }
+              },
+              totalCostValue: {
+                $sum: {
+                  $multiply: [
+                    { $max: [0, { $ifNull: ['$stock', 0] }] },
+                    { $max: [0, { $ifNull: ['$purchasePrice', 0] }] }
+                  ]
+                }
+              },
+              totalMrpValue: {
+                $sum: {
+                  $multiply: [
+                    { $max: [0, { $ifNull: ['$stock', 0] }] },
+                    { $max: [0, { $ifNull: ['$price', 0] }] }
+                  ]
+                }
+              }
+            }
+          }
+        ])
+      : Promise.resolve([]);
+
+    const formatSummary = (agg) => {
+      const s = agg?.[0];
+      if (!isOwner || !s) return undefined;
+      return {
+        totalSkus: s.totalSkus || 0,
+        missingCostCount: s.missingCostCount || 0,
+        totalCostValue: round2(s.totalCostValue || 0),
+        totalMrpValue: round2(s.totalMrpValue || 0)
+      };
+    };
+
     if (filter === 'low_stock') {
-      query.stock = { $lt: 20 };
-      const total = await Medicine.countDocuments(query);
-      const medicines = await Medicine.find(query)
-        .sort({ stock: 1, name: 1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean();
+      query.stock = { $lt: lowStockThreshold };
+      const [total, medicines, summaryAgg] = await Promise.all([
+        Medicine.countDocuments(query),
+        Medicine.find(query)
+          .sort({ stock: 1, name: 1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+        summaryPromise
+      ]);
       return res.status(200).json({
         data: medicines,
         total,
         page,
-        totalPages: Math.max(1, Math.ceil(total / limit))
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        lowStockThreshold,
+        summary: formatSummary(summaryAgg)
       });
     }
 
     if (filter === 'expiring' || filter === 'expired') {
-      const all = await Medicine.find(query).sort({ name: 1 }).lean();
+      const [all, summaryAgg] = await Promise.all([
+        Medicine.find(query).sort({ name: 1 }).lean(),
+        summaryPromise
+      ]);
       const targetStatus = filter === 'expired' ? 'expired' : 'expiring_soon';
       const filtered = all.filter((m) => getExpiryStatus(m.exp) === targetStatus);
       const total = filtered.length;
@@ -260,22 +329,29 @@ const getMedicines = async (req, res) => {
         data: paged,
         total,
         page,
-        totalPages: Math.max(1, Math.ceil(total / limit))
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        lowStockThreshold,
+        summary: formatSummary(summaryAgg)
       });
     }
 
-    const total = await Medicine.countDocuments(query);
-    const medicines = await Medicine.find(query)
-      .sort({ name: 1, batchNo: 1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
+    const [total, medicines, summaryAgg] = await Promise.all([
+      Medicine.countDocuments(query),
+      Medicine.find(query)
+        .sort({ name: 1, batchNo: 1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      summaryPromise
+    ]);
 
     return res.status(200).json({
       data: medicines,
       total,
       page,
-      totalPages: Math.max(1, Math.ceil(total / limit))
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      lowStockThreshold,
+      summary: formatSummary(summaryAgg)
     });
   } catch (error) {
     console.error('Error fetching medicines:', error);

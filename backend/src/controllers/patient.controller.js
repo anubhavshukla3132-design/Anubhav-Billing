@@ -1,6 +1,6 @@
 const Patient = require('../models/Patient');
 const Bill = require('../models/Bill');
-const { escapeRegex } = require('../utils/billingMath');
+const { escapeRegex, round2 } = require('../utils/billingMath');
 
 // @desc    Autocomplete search patients by name or phone for billing page
 // @route   GET /api/patients/search
@@ -61,7 +61,14 @@ const getPatients = async (req, res) => {
                 $group: {
                   _id: null,
                   billCount: { $sum: 1 },
-                  totalSpent: { $sum: { $ifNull: ['$finalTotal', 0] } }
+                  totalSpent: {
+                    $sum: {
+                      $max: [
+                        0,
+                        { $subtract: [{ $ifNull: ['$finalTotal', 0] }, { $ifNull: ['$returnedTotal', 0] }] }
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -101,10 +108,17 @@ const getPatientHistory = async (req, res) => {
     }
     const bills = await Bill.find({ patient: req.params.id }).sort({ createdAt: -1 }).lean();
 
-    const totalSpent = bills.reduce((sum, bill) => sum + (bill.finalTotal || 0), 0);
-    const pendingBalance = bills
-      .filter((b) => b.paymentStatus === 'Pending' || b.paymentStatus === 'Partial')
-      .reduce((sum, b) => sum + Math.max(0, (b.finalTotal || 0) - (b.paidAmount || 0)), 0);
+    const totalSpent = round2(
+      bills.reduce((sum, bill) => sum + Math.max(0, (bill.finalTotal || 0) - (bill.returnedTotal || 0)), 0)
+    );
+    const pendingBalance = round2(
+      bills
+        .filter((b) => b.paymentStatus === 'Pending' || b.paymentStatus === 'Partial')
+        .reduce((sum, b) => {
+          const netBill = Math.max(0, (b.finalTotal || 0) - (b.returnedTotal || 0));
+          return sum + Math.max(0, netBill - (b.paidAmount || 0));
+        }, 0)
+    );
 
     res.json({
       patient,

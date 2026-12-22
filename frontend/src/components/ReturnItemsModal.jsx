@@ -11,6 +11,23 @@ function ReturnItemsModal({ bill, onClose, onSuccess, toast }) {
     setReason('Customer return');
   }, [bill]);
 
+  useEffect(() => {
+    if (!bill) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [bill, onClose]);
+
   if (!bill) return null;
 
   const handleSubmit = async (e) => {
@@ -54,14 +71,14 @@ function ReturnItemsModal({ bill, onClose, onSuccess, toast }) {
         <button className="pdf-popup-close" onClick={onClose}>
           ✕
         </button>
-        <h3 style={{ margin: '0 0 6px', fontSize: '1.2rem' }}>↩ Return Items — {bill.invoiceNumber}</h3>
+        <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem', fontWeight: 600, letterSpacing: '-0.02em' }}>Return Items — {bill.invoiceNumber}</h3>
         <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
           Returned units will be automatically added back to inventory stock.
         </p>
 
         <form onSubmit={handleSubmit}>
-          <div style={{ maxHeight: '260px', overflowY: 'auto', marginBottom: '12px' }}>
-            <table style={{ minWidth: '100%', fontSize: '13px' }}>
+          <div style={{ maxHeight: '260px', overflow: 'auto', marginBottom: '12px', border: '1px solid var(--line)', borderRadius: '8px' }}>
+            <table className="return-items-table" style={{ minWidth: '100%', fontSize: '13px' }}>
               <thead>
                 <tr>
                   <th>Medicine</th>

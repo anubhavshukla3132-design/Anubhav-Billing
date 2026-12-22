@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config.js';
 import { downloadAuthenticatedFile } from '../utils/billing.js';
+import ConfirmModal from './ConfirmModal.jsx';
 
 function ZReportModal({ open, onClose, toast }) {
   const istToday = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const [date, setDate] = useState(istToday);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [confirmPdfOpen, setConfirmPdfOpen] = useState(false);
 
   const loadReport = async (targetDate) => {
     setLoading(true);
@@ -33,7 +35,7 @@ function ZReportModal({ open, onClose, toast }) {
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape' && !confirmPdfOpen) onClose?.();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -41,7 +43,7 @@ function ZReportModal({ open, onClose, toast }) {
       document.documentElement.style.overflow = prevHtmlOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, confirmPdfOpen]);
 
   if (!open) return null;
 
@@ -90,6 +92,31 @@ function ZReportModal({ open, onClose, toast }) {
             <div className="z-row"><span>Cash Received</span><strong>{fmt(report.cashTotal)}</strong></div>
             <div className="z-row"><span>UPI / Card Received</span><strong>{fmt(report.digitalTotal)}</strong></div>
             <div className="z-row"><span>Pending Due (Khata)</span><strong>{fmt(report.creditTotal)}</strong></div>
+
+            {Array.isArray(report.staffBreakdown) && report.staffBreakdown.length > 0 && (
+              <>
+                <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: '8px 0 4px' }} />
+                <div style={{ fontSize: '11.5px', fontWeight: 600, letterSpacing: '0.02em', color: 'var(--muted)', textTransform: 'uppercase' }}>
+                  Staff-wise Collection
+                </div>
+                <div className="z-staff-list">
+                  {report.staffBreakdown.map((s) => (
+                    <div key={s.user} className="z-staff-row">
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ fontSize: '12.5px' }}>{s.user}</strong>
+                        <span style={{ fontSize: '11.5px', color: 'var(--muted)', marginLeft: '6px' }}>
+                          {s.billCount} {s.billCount === 1 ? 'bill' : 'bills'}
+                        </span>
+                        <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                          Cash ₹{Number(s.cashTotal || 0).toLocaleString('en-IN')} · UPI/Card ₹{Number(s.digitalTotal || 0).toLocaleString('en-IN')} · Due ₹{Number(s.creditTotal || 0).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <strong style={{ fontSize: '12.5px', whiteSpace: 'nowrap' }}>{fmt(s.totalSales)}</strong>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -99,18 +126,27 @@ function ZReportModal({ open, onClose, toast }) {
           </button>
           <button
             className="btn btn-sm btn-primary"
-            onClick={() => {
-              if (!window.confirm(`Download Daily Closing Report PDF for ${date}?`)) return;
-              downloadAuthenticatedFile(
-                `/api/analytics/z-report/pdf?date=${encodeURIComponent(date)}`,
-                `Daily-Closing-Report-${date}.pdf`
-              ).catch((e) => toast.error(e.message));
-            }}
+            onClick={() => setConfirmPdfOpen(true)}
           >
             Download PDF (80mm)
           </button>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmPdfOpen}
+        title="Download Daily Closing Report"
+        message={`Download the 80mm thermal closing report PDF for ${date}?`}
+        confirmLabel="Download PDF"
+        onCancel={() => setConfirmPdfOpen(false)}
+        onConfirm={() => {
+          setConfirmPdfOpen(false);
+          downloadAuthenticatedFile(
+            `/api/analytics/z-report/pdf?date=${encodeURIComponent(date)}`,
+            `Daily-Closing-Report-${date}.pdf`
+          ).catch((e) => toast.error(e.message));
+        }}
+      />
     </div>
   );
 }

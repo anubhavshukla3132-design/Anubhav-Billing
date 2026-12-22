@@ -6,6 +6,7 @@ import { SkeletonTable, SkeletonCard } from '../components/Skeleton.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ZReportModal from '../components/ZReportModal.jsx';
 import ReportPreviewModal from '../components/ReportPreviewModal.jsx';
+import ConfirmModal from '../components/ConfirmModal.jsx';
 import {
   IconBarChart,
   IconFileText,
@@ -81,6 +82,47 @@ function Records() {
   const [returnBillTarget, setReturnBillTarget] = useState(null);
   const [collectBillTarget, setCollectBillTarget] = useState(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [confirmState, setConfirmState] = useState({
+    open: false,
+    title: '',
+    message: '',
+    confirmLabel: 'Confirm',
+    danger: false,
+    onConfirm: null
+  });
+
+  const askConfirm = ({ title, message, confirmLabel = 'Confirm', danger = false, onConfirm }) => {
+    setConfirmState({ open: true, title, message, confirmLabel, danger, onConfirm });
+  };
+
+  const closeConfirm = () => setConfirmState((prev) => ({ ...prev, open: false, onConfirm: null }));
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onInstalled = () => setInstallPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPromptEvent) return;
+    try {
+      installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice?.outcome === 'accepted') toast.success('App installed!');
+    } catch (_e) {
+    } finally {
+      setInstallPromptEvent(null);
+    }
+  };
 
   const [storeMeta, setStoreMeta] = useState(() => {
     try {
@@ -143,6 +185,9 @@ function Records() {
       if (e.key === 'Escape') {
         setSidebarOpen(false);
         setPdfConfirmTarget(null);
+        setEditingMed(null);
+        setImportModalOpen(false);
+        closeConfirm();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -215,20 +260,28 @@ function Records() {
     }
   };
 
-  const handleDelete = async (id, billNo) => {
-    if (!window.confirm(`Delete bill ${billNo}? Medicine stock from this bill will be restored.`)) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/bills/${id}`, { method: 'DELETE', credentials: 'include' });
-      if (res.ok) {
-        toast.success(`Bill ${billNo} deleted & stock restored`);
-        fetchBills();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        toast.error(err.error || 'Failed to delete bill.');
+  const handleDelete = (id, billNo) => {
+    askConfirm({
+      title: `Delete bill ${billNo}?`,
+      message: 'Medicine stock from this bill will be restored automatically. This action cannot be undone.',
+      confirmLabel: 'Delete Bill',
+      danger: true,
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          const res = await fetch(`${API_BASE}/api/bills/${id}`, { method: 'DELETE', credentials: 'include' });
+          if (res.ok) {
+            toast.success(`Bill ${billNo} deleted & stock restored`);
+            fetchBills();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            toast.error(err.error || 'Failed to delete bill.');
+          }
+        } catch (_e) {
+          toast.error('Error deleting bill.');
+        }
       }
-    } catch (_e) {
-      toast.error('Error deleting bill.');
-    }
+    });
   };
 
   const loadBillIntoEditor = async (id, duplicate = false) => {
@@ -313,6 +366,8 @@ function Records() {
   const [medTotal, setMedTotal] = useState(0);
   const [medPage, setMedPage] = useState(1);
   const [medTotalPages, setMedTotalPages] = useState(1);
+  const [medLowThreshold, setMedLowThreshold] = useState(20);
+  const [medSummary, setMedSummary] = useState(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importRows, setImportRows] = useState([]);
   const [importing, setImporting] = useState(false);
@@ -332,6 +387,8 @@ function Records() {
         setMedicines(data.data || []);
         setMedTotal(data.total || 0);
         setMedTotalPages(data.totalPages || 1);
+        if (data.lowStockThreshold) setMedLowThreshold(data.lowStockThreshold);
+        if (data.summary) setMedSummary(data.summary);
       }
     } catch (e) {
       console.error(e);
@@ -344,19 +401,28 @@ function Records() {
     if (activeTab === 'medicines') fetchMedicines();
   }, [debouncedMedSearch, medFilter, activeTab, medPage]);
 
-  const handleMedDelete = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to delete medicine: ${name}?`)) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/medicines/${id}`, { method: 'DELETE', credentials: 'include' });
-      if (res.ok) {
-        toast.success(`Medicine "${name}" deleted`);
-        fetchMedicines();
-      } else {
-        toast.error('Failed to delete medicine.');
+  const handleMedDelete = (id, name) => {
+    askConfirm({
+      title: `Delete medicine "${name}"?`,
+      message: 'This batch will be permanently removed from your inventory.',
+      confirmLabel: 'Delete Medicine',
+      danger: true,
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          const res = await fetch(`${API_BASE}/api/medicines/${id}`, { method: 'DELETE', credentials: 'include' });
+          if (res.ok) {
+            toast.success(`Medicine "${name}" deleted`);
+            fetchMedicines();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            toast.error(err.error || 'Failed to delete medicine.');
+          }
+        } catch (e) {
+          console.error(e);
+        }
       }
-    } catch (e) {
-      console.error(e);
-    }
+    });
   };
 
   const handleMedSave = async (e) => {
@@ -457,20 +523,28 @@ function Records() {
     if (activeTab === 'purchases') fetchPurchases();
   }, [activeTab, debouncedPurSearch]);
 
-  const handleDeletePurchase = async (id, inv) => {
-    if (!window.confirm(`Delete purchase ${inv}? Added stock will be reverted.`)) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/purchases/${id}`, { method: 'DELETE', credentials: 'include' });
-      if (res.ok) {
-        toast.success('Purchase deleted & stock adjusted');
-        fetchPurchases();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        toast.error(err.error || 'Failed to delete purchase');
+  const handleDeletePurchase = (id, inv) => {
+    askConfirm({
+      title: `Delete purchase ${inv}?`,
+      message: 'Stock quantity added from this supplier bill will be reverted.',
+      confirmLabel: 'Delete Purchase',
+      danger: true,
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          const res = await fetch(`${API_BASE}/api/purchases/${id}`, { method: 'DELETE', credentials: 'include' });
+          if (res.ok) {
+            toast.success('Purchase deleted & stock adjusted');
+            fetchPurchases();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            toast.error(err.error || 'Failed to delete purchase');
+          }
+        } catch (_e) {
+          toast.error('Error deleting purchase');
+        }
       }
-    } catch (_e) {
-      toast.error('Error deleting purchase');
-    }
+    });
   };
 
   // --- Analytics State (stale-while-revalidate for 0ms dashboard switches) ---
@@ -555,23 +629,32 @@ function Records() {
     }
   };
 
-  const handlePatDelete = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to delete patient: ${name}?`)) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/patients/${id}`, { method: 'DELETE', credentials: 'include' });
-      if (res.ok) {
-        if (selectedPatient && selectedPatient._id === id) {
-          setSelectedPatient(null);
-          setPatientHistory(null);
+  const handlePatDelete = (id, name) => {
+    askConfirm({
+      title: `Delete customer "${name}"?`,
+      message: 'The customer profile will be removed. Past invoices stay preserved.',
+      confirmLabel: 'Delete Customer',
+      danger: true,
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          const res = await fetch(`${API_BASE}/api/patients/${id}`, { method: 'DELETE', credentials: 'include' });
+          if (res.ok) {
+            if (selectedPatient && selectedPatient._id === id) {
+              setSelectedPatient(null);
+              setPatientHistory(null);
+            }
+            toast.success(`Patient "${name}" deleted`);
+            fetchPatients();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            toast.error(err.error || 'Failed to delete patient.');
+          }
+        } catch (_e) {
+          toast.error('Error deleting patient.');
         }
-        toast.success(`Patient "${name}" deleted`);
-        fetchPatients();
-      } else {
-        toast.error('Failed to delete patient.');
       }
-    } catch (_e) {
-      toast.error('Error deleting patient.');
-    }
+    });
   };
 
   useEffect(() => {
@@ -624,31 +707,39 @@ function Records() {
     reader.readAsDataURL(file);
   };
 
-  const handleBackupRestoreUpload = async (e) => {
+  const handleBackupRestoreUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!window.confirm('Restore / merge data from this backup JSON? Existing matching records will stay intact.')) return;
-    setRestoring(true);
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const res = await fetch(`${API_BASE}/api/settings/restore`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(parsed)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Restore failed');
-      toast.success(
-        `Restored ${data.restoredCounts.bills} bills, ${data.restoredCounts.medicines} medicines!`
-      );
-      fetchOwnerAdminData();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setRestoring(false);
-    }
+    askConfirm({
+      title: 'Restore backup JSON?',
+      message: `Merge records from "${file.name}" into your store? Existing matching records will stay intact.`,
+      confirmLabel: 'Restore Data',
+      onConfirm: async () => {
+        closeConfirm();
+        setRestoring(true);
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const res = await fetch(`${API_BASE}/api/settings/restore`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(parsed)
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Restore failed');
+          toast.success(
+            `Restored ${data.restoredCounts.bills} bills, ${data.restoredCounts.medicines} medicines!`
+          );
+          fetchOwnerAdminData();
+        } catch (err) {
+          toast.error(err.message);
+        } finally {
+          setRestoring(false);
+        }
+      }
+    });
   };
 
   const handleSettingsSave = async (e) => {
@@ -668,6 +759,9 @@ function Records() {
       const updated = await res.json();
       setSettingsForm(updated);
       setStoreMeta(updated);
+      if (Number(updated?.lowStockThreshold) > 0) setMedLowThreshold(Number(updated.lowStockThreshold));
+      sessionStorage.removeItem('medbill_analytics_owner');
+      sessionStorage.removeItem('medbill_analytics_staff');
       toast.success('White-label branding & store settings saved!');
       fetchOwnerAdminData();
     } catch (err) {
@@ -711,15 +805,23 @@ function Records() {
     } catch (_e) {}
   };
 
-  const handleDeleteStaff = async (u) => {
-    if (!window.confirm(`Delete staff user "${u.username}"?`)) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/users/${u._id}`, { method: 'DELETE', credentials: 'include' });
-      if (res.ok) {
-        toast.success(`Removed "${u.username}"`);
-        fetchOwnerAdminData();
+  const handleDeleteStaff = (u) => {
+    askConfirm({
+      title: `Remove staff user "${u.username}"?`,
+      message: 'This user will no longer be able to sign in to MedBill Pro.',
+      confirmLabel: 'Remove User',
+      danger: true,
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          const res = await fetch(`${API_BASE}/api/users/${u._id}`, { method: 'DELETE', credentials: 'include' });
+          if (res.ok) {
+            toast.success(`Removed "${u.username}"`);
+            fetchOwnerAdminData();
+          }
+        } catch (_e) {}
       }
-    } catch (_e) {}
+    });
   };
 
   const handleLogout = async () => {
@@ -845,6 +947,12 @@ function Records() {
               </div>
             </div>
           </div>
+          {installPromptEvent && (
+            <button type="button" className="sidebar-install-btn" onClick={handleInstallApp}>
+              <IconDownload size={14} />
+              <span>Install App</span>
+            </button>
+          )}
           <button type="button" className="sidebar-signout-btn" onClick={handleLogout}>
             <IconLogOut size={15} />
             <span>Sign out</span>
@@ -968,9 +1076,11 @@ function Records() {
                     >
                       Download Stock CSV
                     </button>
-                    <button className="btn btn-sm btn-muted" onClick={() => setImportModalOpen(true)}>
-                      Import CSV
-                    </button>
+                    {isOwner && (
+                      <button className="btn btn-sm btn-muted" onClick={() => setImportModalOpen(true)}>
+                        Import CSV
+                      </button>
+                    )}
                     <button
                       className="btn btn-sm btn-primary"
                       onClick={() =>
@@ -1075,23 +1185,59 @@ function Records() {
             )}
 
             {activeTab === 'medicines' && (
-              <div className="filter-pills">
-                {[
-                  { key: 'all', label: `All Stock (${medTotal})` },
-                  { key: 'low_stock', label: 'Low Stock (<20)' },
-                  { key: 'expiring', label: 'Expiring Soon' },
-                  { key: 'expired', label: 'Expired' },
-                  { key: 'schedule_h1', label: 'Restricted (H / H1 / X)' }
-                ].map((f) => (
-                  <button
-                    key={f.key}
-                    className={`btn btn-sm ${medFilter === f.key ? 'btn-primary' : 'btn-muted'}`}
-                    onClick={() => { setMedFilter(f.key); setMedPage(1); }}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+              <>
+                {isOwner && medSummary && (
+                  <div className="stock-summary-strip">
+                    <div className="stock-summary-chip">
+                      <span>Stock Cost Value</span>
+                      <strong>₹{Number(medSummary.totalCostValue || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
+                    </div>
+                    <div className="stock-summary-chip">
+                      <span>Stock MRP Value</span>
+                      <strong>₹{Number(medSummary.totalMrpValue || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
+                    </div>
+                    <div className="stock-summary-chip">
+                      <span>Potential Margin</span>
+                      <strong>₹{Number(Math.max(0, (medSummary.totalMrpValue || 0) - (medSummary.totalCostValue || 0))).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong>
+                    </div>
+                    {medSummary.missingCostCount > 0 && (
+                      <button
+                        type="button"
+                        className="stock-summary-chip warn"
+                        onClick={() => { setMedFilter('missing_cost'); setMedPage(1); }}
+                      >
+                        <span>Missing Cost Price</span>
+                        <strong>{medSummary.missingCostCount} items →</strong>
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="filter-pills">
+                  {[
+                    { key: 'all', label: `All Stock (${medTotal})` },
+                    { key: 'low_stock', label: `Low Stock (<${medLowThreshold})` },
+                    { key: 'expiring', label: 'Expiring Soon' },
+                    { key: 'expired', label: 'Expired' },
+                    { key: 'schedule_h1', label: 'Restricted (H / H1 / X)' },
+                    ...(isOwner
+                      ? [
+                          {
+                            key: 'missing_cost',
+                            label: `Missing Cost${medSummary?.missingCostCount ? ` (${medSummary.missingCostCount})` : ''}`
+                          }
+                        ]
+                      : [])
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      className={`btn btn-sm ${medFilter === f.key ? 'btn-primary' : 'btn-muted'}`}
+                      onClick={() => { setMedFilter(f.key); setMedPage(1); }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
 
             <div
@@ -1507,7 +1653,7 @@ function Records() {
                   <EmptyState type="medicines" title="No medicines found" message="Add medicines or adjust your filter." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table className="bills-table">
+                    <table className="medicines-table">
                       <thead>
                         <tr>
                           <th>Name / Schedule</th>
@@ -1530,7 +1676,11 @@ function Records() {
                               )}
                             </td>
                             <td data-label="Cost / MRP">
-                              {med.purchasePrice > 0 ? <span style={{ color: 'var(--muted)', fontSize: '12px' }}>₹{med.purchasePrice} / </span> : ''}
+                              {med.purchasePrice > 0 ? (
+                                <span style={{ color: 'var(--muted)', fontSize: '12px' }}>₹{med.purchasePrice} / </span>
+                              ) : isOwner ? (
+                                <span style={{ color: '#b45309', fontSize: '11px', marginRight: '4px' }}>No cost · </span>
+                              ) : null}
                               <strong>₹{med.price}</strong>
                             </td>
                             <td data-label="Packing">{med.packing || '-'}</td>
@@ -1543,14 +1693,16 @@ function Records() {
                               <span className={getExpiryClass(med.exp)}>{med.exp || '-'}{getExpiryLabel(med.exp)}</span>
                             </td>
                             <td data-label="Stock">
-                              <span className={med.stock < 20 ? 'stock-low' : 'stock-ok'}>
+                              <span className={med.stock < medLowThreshold ? 'stock-low' : 'stock-ok'}>
                                 {med.stock === 0 ? 'Out of Stock' : med.stock}
                               </span>
                             </td>
                             <td data-label="Actions">
                               <div className="td-actions">
                                 <button className="btn btn-sm btn-primary" onClick={() => setEditingMed(med)}>Edit</button>
-                                <button className="btn btn-sm btn-danger" onClick={() => handleMedDelete(med._id, med.name)}>Delete</button>
+                                {isOwner && (
+                                  <button className="btn btn-sm btn-danger" onClick={() => handleMedDelete(med._id, med.name)}>Delete</button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1575,7 +1727,7 @@ function Records() {
                   <EmptyState type="medicines" title="No stock-in purchases yet" message="Add distributor purchase bills to track cost price & profit margins." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table className="bills-table">
+                    <table className="purchases-table">
                       <thead>
                         <tr>
                           <th>Date</th>
@@ -1619,7 +1771,7 @@ function Records() {
                   <EmptyState type="patients" title="No patients found" message="Patients will appear here after billing." />
                 ) : (
                   <div className="animate-fade-in-up">
-                    <table className="bills-table">
+                    <table className="patients-table">
                       <thead>
                         <tr>
                           <th>Patient Name</th>
@@ -1643,9 +1795,11 @@ function Records() {
                                 <button className="btn btn-sm btn-primary" onClick={() => { setSelectedPatient(p); loadPatientHistory(p._id); }}>
                                   View History
                                 </button>
-                                <button className="btn btn-sm btn-danger" onClick={() => handlePatDelete(p._id, p.name)}>
-                                  Delete
-                                </button>
+                                {isOwner && (
+                                  <button className="btn btn-sm btn-danger" onClick={() => handlePatDelete(p._id, p.name)}>
+                                    Delete
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1691,7 +1845,9 @@ function Records() {
                   {patientHistory.history.length === 0 ? (
                     <EmptyState type="invoices" title="No bills yet" message="No previous bills found for this patient." />
                   ) : (
-                    patientHistory.history.map((bill) => (
+                    patientHistory.history.map((bill) => {
+                      const billNet = Math.max(0, (bill.finalTotal || 0) - (bill.returnedTotal || 0));
+                      return (
                       <div key={bill._id} className="card" style={{ marginBottom: '15px', borderLeft: '4px solid #3b82f6' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--line)', paddingBottom: '10px', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                           <div>
@@ -1699,24 +1855,31 @@ function Records() {
                             <span className={`status-badge ${(bill.paymentStatus || 'Paid') === 'Paid' ? 'paid' : 'pending'}`}>
                               {bill.paymentMode || 'Cash'} ({bill.paymentStatus || 'Paid'})
                             </span>
+                            {bill.returnedTotal > 0 && (
+                              <span style={{ fontSize: '11px', color: '#dc2626', marginLeft: '6px' }}>
+                                Ret: -₹{Number(bill.returnedTotal).toFixed(2)}
+                              </span>
+                            )}
                           </div>
-                          <div style={{ fontWeight: 800 }}>₹ {bill.finalTotal.toFixed(2)}</div>
+                          <div style={{ fontWeight: 800 }}>₹ {billNet.toFixed(2)}</div>
                         </div>
                         {bill.doctorName && <p style={{ fontSize: '13px', margin: '0 0 5px' }}><strong>Doctor:</strong> {bill.doctorName}</p>}
                         {bill.prescription && <p style={{ fontSize: '13px', margin: '0 0 10px' }}><strong>Rx:</strong> {bill.prescription}</p>}
 
-                        <table style={{ minWidth: '100%', fontSize: '13px' }}>
-                          <thead><tr><th>Medicine</th><th>Qty</th><th>Price</th></tr></thead>
-                          <tbody>
-                            {bill.items.map((item, idx) => (
-                              <tr key={idx}>
-                                <td data-label="Medicine" style={{ padding: '4px 8px' }}>{item.name}</td>
-                                <td data-label="Qty" style={{ padding: '4px 8px' }}>{item.quantity}</td>
-                                <td data-label="Price" style={{ padding: '4px 8px' }}>₹ {item.total}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                        <div style={{ overflowX: 'auto' }}>
+                          <table className="compact-scroll-table" style={{ minWidth: '100%', fontSize: '13px' }}>
+                            <thead><tr><th>Medicine</th><th>Qty</th><th>Price</th></tr></thead>
+                            <tbody>
+                              {bill.items.map((item, idx) => (
+                                <tr key={idx}>
+                                  <td style={{ padding: '4px 8px' }}>{item.name}</td>
+                                  <td style={{ padding: '4px 8px' }}>{item.quantity}</td>
+                                  <td style={{ padding: '4px 8px' }}>₹ {item.total}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
 
                         <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
                           <button
@@ -1726,7 +1889,7 @@ function Records() {
                                 billId: bill._id,
                                 billNo: bill.invoiceNumber,
                                 patientName: patientHistory?.patient?.name || bill.patientSnapshot?.name || 'Walk-in',
-                                netTotal: bill.finalTotal || 0,
+                                netTotal: billNet,
                                 format: 'a4'
                               })
                             }
@@ -1739,7 +1902,8 @@ function Records() {
                           <button className="btn btn-sm btn-muted" onClick={() => loadBillIntoEditor(bill._id, false)}>Edit / Reload Bill</button>
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -1932,7 +2096,8 @@ function Records() {
                         </form>
 
                         {staffList.length > 0 && (
-                          <table style={{ minWidth: '100%' }}>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table className="compact-scroll-table" style={{ minWidth: '100%' }}>
                             <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
                             <tbody>
                               {staffList.map((u) => (
@@ -1950,7 +2115,8 @@ function Records() {
                                 </tr>
                               ))}
                             </tbody>
-                          </table>
+                            </table>
+                          </div>
                         )}
                       </div>
 
@@ -1960,8 +2126,8 @@ function Records() {
                         {auditLogs.length === 0 ? (
                           <p style={{ color: 'var(--muted)', fontSize: '13px' }}>No audit events logged yet.</p>
                         ) : (
-                          <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
-                            <table style={{ minWidth: '100%', fontSize: '12.5px' }}>
+                          <div style={{ maxHeight: '280px', overflow: 'auto' }}>
+                            <table className="compact-scroll-table" style={{ minWidth: '560px', fontSize: '12.5px' }}>
                               <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
                               <tbody>
                                 {auditLogs.map((log) => (
@@ -2033,8 +2199,8 @@ function Records() {
 
       {/* Edit / Add Medicine Modal */}
       {editingMed && (
-        <div className="pdf-popup-overlay">
-          <div className="pdf-popup-card" style={{ maxWidth: '580px', textAlign: 'left' }}>
+        <div className="pdf-popup-overlay" onClick={() => setEditingMed(null)}>
+          <div className="pdf-popup-card" style={{ maxWidth: '580px', textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
             <button className="pdf-popup-close" onClick={() => setEditingMed(null)}>✕</button>
             <h3 style={{ marginBottom: '16px', fontSize: '1.25rem' }}>
               {editingMed._id ? 'Edit Medicine' : '+ Add New Medicine'}
@@ -2108,8 +2274,8 @@ function Records() {
 
       {/* Bulk CSV Import Modal */}
       {importModalOpen && (
-        <div className="pdf-popup-overlay">
-          <div className="pdf-popup-card" style={{ maxWidth: '520px', textAlign: 'left' }}>
+        <div className="pdf-popup-overlay" onClick={() => setImportModalOpen(false)}>
+          <div className="pdf-popup-card" style={{ maxWidth: '520px', textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
             <button className="pdf-popup-close" onClick={() => setImportModalOpen(false)}>✕</button>
             <h3 style={{ marginBottom: '10px', fontSize: '1.2rem' }}>Bulk Import Medicines (CSV)</h3>
             <p style={{ fontSize: '13px', marginBottom: '14px', color: 'var(--muted)' }}>
@@ -2169,6 +2335,16 @@ function Records() {
         onClose={() => setPurchaseModalOpen(false)}
         onSaved={() => fetchPurchases()}
         toast={toast}
+      />
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        danger={confirmState.danger}
+        onCancel={closeConfirm}
+        onConfirm={confirmState.onConfirm}
       />
 
       {/* Minimal Floating New Bill Button (Bottom-Right) */}

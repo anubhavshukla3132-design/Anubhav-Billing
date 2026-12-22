@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config.js';
 
 const blankRow = () => ({
@@ -24,6 +24,23 @@ function PurchaseModal({ open, onClose, onSaved, toast }) {
   const [paymentStatus, setPaymentStatus] = useState('Paid');
   const [items, setItems] = useState([blankRow(), blankRow()]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -124,8 +141,8 @@ function PurchaseModal({ open, onClose, onSaved, toast }) {
             </label>
           </div>
 
-          <div style={{ overflowX: 'auto', marginBottom: '12px' }}>
-            <table style={{ minWidth: '780px', fontSize: '12px' }}>
+          <div style={{ overflowX: 'auto', marginBottom: '12px', border: '1px solid var(--line)', borderRadius: '8px' }}>
+            <table className="purchase-items-table" style={{ minWidth: '780px', fontSize: '12px' }}>
               <thead>
                 <tr>
                   <th>Medicine Name</th>
