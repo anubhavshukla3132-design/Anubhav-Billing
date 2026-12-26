@@ -3,6 +3,7 @@ const Patient = require('../models/Patient');
 const Medicine = require('../models/Medicine');
 const { escapeRegex, round2, unitsPerPack } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { getSessionUser } = require('../utils/sessionToken');
 const {
   invalidateAnalyticsCache,
   getCachedDoctors,
@@ -156,7 +157,7 @@ exports.updateBillPayment = async (req, res) => {
 
     const { paymentMode, paymentStatus, paidAmount, addAmount, note } = req.body || {};
     const effectiveTotal = Math.max(0, round2((bill.finalTotal || 0) - (bill.returnedTotal || 0)));
-    const actor = req.session?.user?.username || 'Admin';
+    const actor = getSessionUser(req)?.username || 'Admin';
     const mode = ['Cash', 'UPI', 'Card', 'Credit'].includes(paymentMode) ? paymentMode : bill.paymentMode || 'Cash';
 
     if (addAmount !== undefined && Number(addAmount) > 0) {
@@ -286,7 +287,7 @@ exports.returnBillItems = async (req, res) => {
 
     bill.returns.push({
       returnedAt: new Date(),
-      processedBy: req.session?.user?.username || 'Admin',
+      processedBy: getSessionUser(req)?.username || 'Admin',
       reason,
       refundAmount: refundTotal,
       items: processedItems

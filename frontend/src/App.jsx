@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import Dashboard from './pages/Dashboard.jsx';
 import Login from './pages/Login.jsx';
 import Records from './pages/Records.jsx';
-import { API_BASE } from './config.js';
+import { API_BASE, apiFetch } from './config.js';
 import PageLoader from './components/PageLoader.jsx';
 
 function ProtectedRoute({ element: Element }) {
@@ -16,7 +16,7 @@ function ProtectedRoute({ element: Element }) {
 
     async function checkSession() {
       try {
-        const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+        const res = await apiFetch(`${API_BASE}/auth/me`);
         if (cancelled) return;
         if (res.status === 401) {
           navigate('/login', { replace: true });
@@ -54,7 +54,7 @@ function LoginGate() {
     async function checkSession() {
       if (cancelled) return;
       try {
-        const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+        const res = await apiFetch(`${API_BASE}/auth/me`);
         if (cancelled) return;
         if (res.ok) {
           setAuthed(true);

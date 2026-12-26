@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env') });
 const User = require('../models/User');
 const { logAudit } = require('../utils/auditLogger');
+const { getSessionUser, signSessionToken } = require('../utils/sessionToken');
 
 function getAdminConfig() {
   return {
@@ -92,34 +93,57 @@ async function login(req, res) {
     details: `${matchedUser.name} signed in`
   });
 
-  req.session.regenerate((regenErr) => {
-    if (regenErr) {
-      req.session.user = matchedUser;
-      return res.json({ success: true, user: matchedUser });
-    }
+  const sendLoginResponse = () => {
     req.session.user = matchedUser;
-    return res.json({ success: true, user: matchedUser });
+    return req.session.save((saveErr) => {
+      if (saveErr) {
+        console.error('Session save error:', saveErr);
+        return res.status(500).json({ error: 'Unable to create session. Please try again.' });
+      }
+      const token = req.sessionID ? signSessionToken(req.sessionID) : undefined;
+      return res.json({ success: true, user: matchedUser, token });
+    });
+  };
+
+  req.session.regenerate(() => {
+    sendLoginResponse();
   });
 }
 
 function logout(req, res) {
   const isProd = process.env.NODE_ENV === 'production';
-  req.session.destroy((err) => {
-    if (err) {
-      return res.status(500).json({ error: 'Unable to sign out. Please try again.' });
-    }
+  const bearerSid = req.authSessionId;
+  const finish = () => {
     res.clearCookie('adarsh.sid', {
       httpOnly: true,
       sameSite: isProd ? 'none' : 'lax',
       secure: isProd
     });
     return res.json({ success: true });
-  });
+  };
+
+  const destroyBearer = () => {
+    if (bearerSid && req.sessionStore) {
+      return req.sessionStore.destroy(bearerSid, () => finish());
+    }
+    return finish();
+  };
+
+  if (req.session && req.session.user) {
+    return req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ error: 'Unable to sign out. Please try again.' });
+      }
+      return destroyBearer();
+    });
+  }
+  return destroyBearer();
 }
 
 function getMe(req, res) {
-  if (req.session && req.session.user) {
-    return res.json({ user: req.session.user });
+  const user = getSessionUser(req);
+  if (user) {
+    return res.json({ user });
   }
   return res.status(401).json({ error: 'Session expired. Please sign in again.' });
 }

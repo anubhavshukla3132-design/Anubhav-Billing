@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 import { downloadAuthenticatedFile } from '../utils/billing.js';
 import { IconDownload, IconShield, IconTable } from './Icons.jsx';
 
@@ -116,8 +116,7 @@ function ReportPreviewModal({ reportType, initialFrom = '', initialTo = '', onCl
         if (from) q.set('from', from);
         if (to) q.set('to', to);
 
-        const res = await fetch(`${API_BASE}${meta.endpoint}?${q.toString()}`, {
-          credentials: 'include',
+        const res = await apiFetch(`${API_BASE}${meta.endpoint}?${q.toString()}`, {
           signal: controller.signal
         });
         const payload = await res.json().catch(() => ({}));

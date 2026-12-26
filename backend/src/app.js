@@ -15,6 +15,7 @@ const { requireAuth } = require('./middleware/auth.middleware');
 const { securityHeaders, sanitizeRequest, createRateLimiter } = require('./middleware/security.middleware');
 const { notFoundHandler, errorHandler } = require('./middleware/error.middleware');
 const MongoSessionStore = require('./utils/mongoSessionStore');
+const { getSessionSecret, verifySessionToken } = require('./utils/sessionToken');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -44,7 +45,9 @@ app.use(
       console.warn('CORS blocked for origin:', origin);
       return cb(new Error('Not allowed by CORS'));
     },
-    credentials: true
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
   })
 );
 
@@ -66,10 +69,12 @@ app.use('/api', apiLimiter);
 app.use('/api/generate-pdf', pdfLimiter);
 
 const sessionTtlMs = 24 * 60 * 60 * 1000;
+const sessionStore = new MongoSessionStore({ ttlMs: sessionTtlMs });
+const effectiveSessionSecret = getSessionSecret();
 app.use(
   session({
-    store: new MongoSessionStore({ ttlMs: sessionTtlMs }),
-    secret: sessionSecret || 'dev-ephemeral-secret-change-me',
+    store: sessionStore,
+    secret: effectiveSessionSecret,
     resave: false,
     saveUninitialized: false,
     rolling: true,
@@ -82,6 +87,24 @@ app.use(
     }
   })
 );
+
+// Fallback for browsers that block cross-site cookies (Chrome Incognito, Safari ITP, Brave).
+// Validates the HMAC-signed session ID against the same MongoSessionStore so logout/expiry apply identically.
+app.use((req, _res, next) => {
+  if (req.session && req.session.user) return next();
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return next();
+  const token = authHeader.slice(7).trim();
+  const sid = verifySessionToken(token, effectiveSessionSecret);
+  if (!sid) return next();
+  sessionStore.get(sid, (err, sess) => {
+    if (err || !sess || !sess.user) return next();
+    req.authUser = sess.user;
+    req.authSessionId = sid;
+    sessionStore.touch(sid, sess, () => {});
+    return next();
+  });
+});
 
 app.use('/auth', authRoutes);
 

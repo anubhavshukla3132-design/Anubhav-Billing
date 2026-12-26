@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 
 function ReturnItemsModal({ bill, onClose, onSuccess, toast }) {
   const [qtys, setQtys] = useState({});
@@ -47,10 +47,9 @@ function ReturnItemsModal({ bill, onClose, onSuccess, toast }) {
 
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/bills/${bill._id}/return`, {
+      const res = await apiFetch(`${API_BASE}/api/bills/${bill._id}/return`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ items, reason })
       });
       const data = await res.json();

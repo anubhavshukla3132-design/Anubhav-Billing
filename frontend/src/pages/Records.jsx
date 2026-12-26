@@ -35,7 +35,7 @@ import ReturnItemsModal from '../components/ReturnItemsModal.jsx';
 import PurchaseModal from '../components/PurchaseModal.jsx';
 import KhataCollectModal from '../components/KhataCollectModal.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch, clearAuthToken } from '../config.js';
 import {
   getExpiryClass,
   getExpiryLabel,
@@ -143,8 +143,8 @@ function Records() {
     async function initUser() {
       try {
         const [meRes, setRes] = await Promise.all([
-          fetch(`${API_BASE}/auth/me`, { credentials: 'include' }),
-          fetch(`${API_BASE}/api/settings`, { credentials: 'include' })
+          apiFetch(`${API_BASE}/auth/me`),
+          apiFetch(`${API_BASE}/api/settings`)
         ]);
         if (meRes.status === 401) {
           sessionStorage.removeItem('medbill_analytics_owner');
@@ -224,7 +224,7 @@ function Records() {
       if (billFromDate) params.set('from', billFromDate);
       if (billToDate) params.set('to', billToDate);
 
-      const res = await fetch(`${API_BASE}/api/bills?${params.toString()}`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/bills?${params.toString()}`);
       if (res.status === 401) {
         navigate('/login', { replace: true });
         return;
@@ -270,7 +270,7 @@ function Records() {
       onConfirm: async () => {
         closeConfirm();
         try {
-          const res = await fetch(`${API_BASE}/api/bills/${id}`, { method: 'DELETE', credentials: 'include' });
+          const res = await apiFetch(`${API_BASE}/api/bills/${id}`, { method: 'DELETE' });
           if (res.ok) {
             toast.success(`Bill ${billNo} deleted & stock restored`);
             fetchBills();
@@ -287,7 +287,7 @@ function Records() {
 
   const loadBillIntoEditor = async (id, duplicate = false) => {
     try {
-      const res = await fetch(`${API_BASE}/api/bills/${id}`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/bills/${id}`);
       if (!res.ok) throw new Error('Failed to load bill details');
       const bill = await res.json();
 
@@ -382,7 +382,7 @@ function Records() {
         page: String(medPage),
         limit: '10'
       });
-      const res = await fetch(`${API_BASE}/api/medicines?${params.toString()}`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/medicines?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setMedicines(data.data || []);
@@ -411,7 +411,7 @@ function Records() {
       onConfirm: async () => {
         closeConfirm();
         try {
-          const res = await fetch(`${API_BASE}/api/medicines/${id}`, { method: 'DELETE', credentials: 'include' });
+          const res = await apiFetch(`${API_BASE}/api/medicines/${id}`, { method: 'DELETE' });
           if (res.ok) {
             toast.success(`Medicine "${name}" deleted`);
             fetchMedicines();
@@ -429,12 +429,11 @@ function Records() {
   const handleMedSave = async (e) => {
     e.preventDefault();
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         editingMed._id ? `${API_BASE}/api/medicines/${editingMed._id}` : `${API_BASE}/api/medicines`,
         {
           method: editingMed._id ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
           body: JSON.stringify(editingMed)
         }
       );
@@ -478,10 +477,9 @@ function Records() {
     if (!importRows.length) return;
     setImporting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/medicines/import`, {
+      const res = await apiFetch(`${API_BASE}/api/medicines/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ medicines: importRows })
       });
       const data = await res.json();
@@ -506,9 +504,8 @@ function Records() {
   const fetchPurchases = async () => {
     setPurLoading(true);
     try {
-      const res = await fetch(
-        `${API_BASE}/api/purchases?search=${encodeURIComponent(debouncedPurSearch)}`,
-        { credentials: 'include' }
+      const res = await apiFetch(
+        `${API_BASE}/api/purchases?search=${encodeURIComponent(debouncedPurSearch)}`
       );
       if (res.ok) {
         const data = await res.json();
@@ -533,7 +530,7 @@ function Records() {
       onConfirm: async () => {
         closeConfirm();
         try {
-          const res = await fetch(`${API_BASE}/api/purchases/${id}`, { method: 'DELETE', credentials: 'include' });
+          const res = await apiFetch(`${API_BASE}/api/purchases/${id}`, { method: 'DELETE' });
           if (res.ok) {
             toast.success('Purchase deleted & stock adjusted');
             fetchPurchases();
@@ -564,7 +561,7 @@ function Records() {
   const fetchAnalytics = async () => {
     if (!analytics) setAnLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/analytics`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/analytics`);
       if (res.status === 401) {
         sessionStorage.removeItem('medbill_analytics_owner');
         sessionStorage.removeItem('medbill_analytics_staff');
@@ -608,7 +605,7 @@ function Records() {
         page: String(patPage),
         limit: '15'
       });
-      const res = await fetch(`${API_BASE}/api/patients?${params.toString()}`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/patients?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setPatients(data.data || []);
@@ -623,7 +620,7 @@ function Records() {
 
   const loadPatientHistory = async (id) => {
     try {
-      const res = await fetch(`${API_BASE}/api/patients/${id}/history`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/patients/${id}/history`);
       if (res.ok) setPatientHistory(await res.json());
     } catch (e) {
       console.error(e);
@@ -639,7 +636,7 @@ function Records() {
       onConfirm: async () => {
         closeConfirm();
         try {
-          const res = await fetch(`${API_BASE}/api/patients/${id}`, { method: 'DELETE', credentials: 'include' });
+          const res = await apiFetch(`${API_BASE}/api/patients/${id}`, { method: 'DELETE' });
           if (res.ok) {
             if (selectedPatient && selectedPatient._id === id) {
               setSelectedPatient(null);
@@ -674,8 +671,8 @@ function Records() {
     if (!isOwner) return;
     try {
       const [uRes, aRes] = await Promise.all([
-        fetch(`${API_BASE}/api/users`, { credentials: 'include' }),
-        fetch(`${API_BASE}/api/users/audit-logs?limit=40`, { credentials: 'include' })
+        apiFetch(`${API_BASE}/api/users`),
+        apiFetch(`${API_BASE}/api/users/audit-logs?limit=40`)
       ]);
       if (uRes.ok) setStaffList(await uRes.json());
       if (aRes.ok) setAuditLogs(await aRes.json());
@@ -685,7 +682,7 @@ function Records() {
   useEffect(() => {
     if (activeTab === 'settings') {
       if (!settingsForm) {
-        fetch(`${API_BASE}/api/settings`, { credentials: 'include' })
+        apiFetch(`${API_BASE}/api/settings`)
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => d && setSettingsForm(d))
           .catch(() => {});
@@ -722,10 +719,9 @@ function Records() {
         try {
           const text = await file.text();
           const parsed = JSON.parse(text);
-          const res = await fetch(`${API_BASE}/api/settings/restore`, {
+          const res = await apiFetch(`${API_BASE}/api/settings/restore`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
             body: JSON.stringify(parsed)
           });
           const data = await res.json();
@@ -747,10 +743,9 @@ function Records() {
     e.preventDefault();
     setSettingsSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/api/settings`, {
+      const res = await apiFetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify(settingsForm)
       });
       if (!res.ok) {
@@ -775,10 +770,9 @@ function Records() {
   const handleCreateStaff = async (e) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${API_BASE}/api/users`, {
+      const res = await apiFetch(`${API_BASE}/api/users`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify(newStaff)
       });
       const data = await res.json();
@@ -793,10 +787,9 @@ function Records() {
 
   const handleToggleStaff = async (u) => {
     try {
-      const res = await fetch(`${API_BASE}/api/users/${u._id}`, {
+      const res = await apiFetch(`${API_BASE}/api/users/${u._id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ active: !u.active })
       });
       if (res.ok) {
@@ -815,7 +808,7 @@ function Records() {
       onConfirm: async () => {
         closeConfirm();
         try {
-          const res = await fetch(`${API_BASE}/api/users/${u._id}`, { method: 'DELETE', credentials: 'include' });
+          const res = await apiFetch(`${API_BASE}/api/users/${u._id}`, { method: 'DELETE' });
           if (res.ok) {
             toast.success(`Removed "${u.username}"`);
             fetchOwnerAdminData();
@@ -827,8 +820,9 @@ function Records() {
 
   const handleLogout = async () => {
     try {
-      await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' });
+      await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
     } catch (_e) {}
+    clearAuthToken();
     sessionStorage.removeItem('medbill_analytics_owner');
     sessionStorage.removeItem('medbill_analytics_staff');
     sessionStorage.removeItem('medbill_store_meta');

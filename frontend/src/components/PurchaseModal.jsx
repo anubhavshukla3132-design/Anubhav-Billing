@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 import PackingInput, { uppercaseInputChange } from './PackingInput.jsx';
 
 const blankRow = () => ({
@@ -64,10 +64,9 @@ function PurchaseModal({ open, onClose, onSaved, toast }) {
 
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/api/purchases`, {
+      const res = await apiFetch(`${API_BASE}/api/purchases`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({
           supplierName,
           supplierPhone,

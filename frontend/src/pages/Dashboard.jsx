@@ -5,7 +5,7 @@ import { useDarkMode } from '../hooks/useDarkMode.js';
 import ConfirmModal from '../components/ConfirmModal.jsx';
 import PackingInput, { uppercaseInputChange } from '../components/PackingInput.jsx';
 import { IconArrowLeft, IconEye, IconSun, IconMoon } from '../components/Icons.jsx';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 import {
   ITEMS_PER_PAGE,
   MAX_PAGES_PER_BILL,
@@ -152,7 +152,7 @@ function Dashboard() {
 
   const fetchNextBillNo = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/next-bill-number`, { credentials: 'include' });
+      const res = await apiFetch(`${API_BASE}/api/next-bill-number`);
       if (res.ok) {
         const data = await res.json();
         setForm((prev) => ({ ...prev, billNo: data.nextBillNo }));
@@ -166,8 +166,8 @@ function Dashboard() {
     async function initBilling() {
       try {
         const [authRes, settingsRes] = await Promise.all([
-          fetch(`${API_BASE}/auth/me`, { credentials: 'include' }),
-          fetch(`${API_BASE}/api/settings`, { credentials: 'include' })
+          apiFetch(`${API_BASE}/auth/me`),
+          apiFetch(`${API_BASE}/api/settings`)
         ]);
         if (authRes.status === 401) {
           navigate('/login', { replace: true });
@@ -278,9 +278,8 @@ function Dashboard() {
 
     patSearchTimer.current = setTimeout(async () => {
       try {
-        const res = await fetch(
-          `${API_BASE}/api/patients/search?q=${encodeURIComponent(value.trim())}`,
-          { credentials: 'include' }
+        const res = await apiFetch(
+          `${API_BASE}/api/patients/search?q=${encodeURIComponent(value.trim())}`
         );
         if (res.ok) {
           const data = await res.json();
@@ -313,9 +312,9 @@ function Dashboard() {
       const controller = new AbortController();
       docSearchController.current = controller;
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_BASE}/api/bills/doctors?q=${encodeURIComponent(String(query || '').trim())}`,
-          { credentials: 'include', signal: controller.signal }
+          { signal: controller.signal }
         );
         if (res.ok) {
           const data = await res.json();
@@ -424,9 +423,9 @@ function Dashboard() {
         const controller = new AbortController();
         medSearchControllers.current[idx] = controller;
         try {
-          const res = await fetch(
+          const res = await apiFetch(
             `${API_BASE}/api/medicines/search?q=${encodeURIComponent(trimmed)}`,
-            { credentials: 'include', signal: controller.signal }
+            { signal: controller.signal }
           );
           if (res.ok) {
             const data = await res.json();
@@ -570,9 +569,8 @@ function Dashboard() {
         items: activeItems.map(({ manual, ...rest }) => rest)
       };
 
-      const res = await fetch(`${API_BASE}/api/generate-pdf`, {
+      const res = await apiFetch(`${API_BASE}/api/generate-pdf`, {
         method: 'POST',
-        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });

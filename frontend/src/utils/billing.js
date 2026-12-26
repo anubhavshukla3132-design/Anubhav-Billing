@@ -1,4 +1,4 @@
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 
 export const ITEMS_PER_PAGE = 20;
 export const MAX_PAGES_PER_BILL = 3;
@@ -72,7 +72,7 @@ export function triggerBlobDownload(blob, filename) {
 }
 
 export async function downloadAuthenticatedFile(path, filename) {
-  const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  const res = await apiFetch(`${API_BASE}${path}`);
   if (res.status === 401) {
     const err = new Error('Unauthorized');
     err.status = 401;

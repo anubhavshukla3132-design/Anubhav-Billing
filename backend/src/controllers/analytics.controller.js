@@ -4,6 +4,7 @@ const { getOrCreateSettings } = require('./settings.controller');
 const { getExpiryStatus, getISTBoundaries, round2 } = require('../utils/billingMath');
 const { generateZReportPdf } = require('../utils/pdfGenerator');
 const { getCachedAnalytics } = require('../utils/appCache');
+const { getSessionUser } = require('../utils/sessionToken');
 
 async function computeAnalytics(isOwner) {
   const now = new Date();
@@ -250,7 +251,7 @@ async function computeAnalytics(isOwner) {
 // @access  Private
 const getAnalytics = async (req, res) => {
   try {
-    const role = (req.session?.user?.role || 'owner') === 'owner' ? 'owner' : 'staff';
+    const role = (getSessionUser(req)?.role || 'owner') === 'owner' ? 'owner' : 'staff';
     const isOwner = role === 'owner';
     const payload = await getCachedAnalytics(role, () => computeAnalytics(isOwner));
     res.setHeader('Cache-Control', 'private, max-age=15');
@@ -358,7 +359,7 @@ async function buildZReportData(dateStr, isOwner) {
 
 const getZReport = async (req, res) => {
   try {
-    const isOwner = (req.session?.user?.role || 'owner') === 'owner';
+    const isOwner = (getSessionUser(req)?.role || 'owner') === 'owner';
     const report = await buildZReportData(String(req.query.date || '').trim(), isOwner);
     res.json(report);
   } catch (err) {
@@ -369,7 +370,7 @@ const getZReport = async (req, res) => {
 
 const downloadZReportPdf = async (req, res) => {
   try {
-    const isOwner = (req.session?.user?.role || 'owner') === 'owner';
+    const isOwner = (getSessionUser(req)?.role || 'owner') === 'owner';
     const [report, settings] = await Promise.all([
       buildZReportData(String(req.query.date || '').trim(), isOwner),
       getOrCreateSettings().catch(() => ({}))

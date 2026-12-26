@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 import { downloadAuthenticatedFile } from '../utils/billing.js';
 import ConfirmModal from './ConfirmModal.jsx';
 
@@ -13,9 +13,7 @@ function ZReportModal({ open, onClose, toast }) {
   const loadReport = async (targetDate) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/analytics/z-report?date=${encodeURIComponent(targetDate)}`, {
-        credentials: 'include'
-      });
+      const res = await apiFetch(`${API_BASE}/api/analytics/z-report?date=${encodeURIComponent(targetDate)}`);
       if (res.ok) setReport(await res.json());
     } catch (_e) {
       toast.error('Failed to load Z-Report');

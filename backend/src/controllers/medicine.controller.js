@@ -2,6 +2,7 @@ const Medicine = require('../models/Medicine');
 const { getOrCreateSettings } = require('./settings.controller');
 const { escapeRegex, getExpiryStatus, parseExpiryDate, round2 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { getSessionUser } = require('../utils/sessionToken');
 const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 // Sort batches using FEFO (First Expiry, First Out):
@@ -219,7 +220,7 @@ const getMedicines = async (req, res) => {
     const filter = String(req.query.filter || 'all').trim();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
-    const isOwner = (req.session?.user?.role || 'owner') === 'owner';
+    const isOwner = (getSessionUser(req)?.role || 'owner') === 'owner';
 
     const settings = await getOrCreateSettings().catch(() => ({ lowStockThreshold: 20 }));
     const lowStockThreshold = Number(settings?.lowStockThreshold) > 0 ? Number(settings.lowStockThreshold) : 20;

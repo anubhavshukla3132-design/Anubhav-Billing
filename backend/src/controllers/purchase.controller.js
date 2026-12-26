@@ -2,6 +2,7 @@ const Purchase = require('../models/Purchase');
 const Medicine = require('../models/Medicine');
 const { escapeRegex, round2 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { getSessionUser } = require('../utils/sessionToken');
 const { invalidateAnalyticsCache } = require('../utils/appCache');
 
 const listPurchases = async (req, res) => {
@@ -140,7 +141,7 @@ const createPurchase = async (req, res) => {
       totalAmount: round2(totalAmount),
       paymentStatus,
       notes,
-      createdBy: req.session?.user?.username || 'Admin'
+      createdBy: getSessionUser(req)?.username || 'Admin'
     });
 
     invalidateAnalyticsCache();

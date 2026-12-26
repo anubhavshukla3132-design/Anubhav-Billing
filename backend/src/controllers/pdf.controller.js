@@ -18,6 +18,7 @@ const {
   round2
 } = require('../utils/billingMath');
 const { logAudit } = require('../utils/auditLogger');
+const { getSessionUser } = require('../utils/sessionToken');
 const { invalidateAnalyticsCache, invalidateDoctorCache } = require('../utils/appCache');
 
 async function generateUpiQr(upiId, storeName, amount) {
@@ -51,7 +52,7 @@ async function generatePDF(req, res) {
   try {
     const data = { ...(req.body || {}) };
     const format = String(data.format || req.query.format || 'a4').toLowerCase() === 'thermal' ? 'thermal' : 'a4';
-    const userRole = req.session?.user?.role || 'owner';
+    const userRole = getSessionUser(req)?.role || 'owner';
 
     const settings =
       mongoose.connection.readyState === 1
@@ -321,7 +322,7 @@ async function generatePDF(req, res) {
           paymentStatus,
           paidAmount,
           upiQrCodeUrl,
-          createdBy: req.session?.user?.username || 'Admin'
+          createdBy: getSessionUser(req)?.username || 'Admin'
         },
         { upsert: true, new: true }
       );

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch } from '../config.js';
 
 function KhataCollectModal({ bill, onClose, onSuccess, toast }) {
   const netBill = bill ? Math.max(0, (bill.finalTotal || 0) - (bill.returnedTotal || 0)) : 0;
@@ -47,10 +47,9 @@ function KhataCollectModal({ bill, onClose, onSuccess, toast }) {
 
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/api/bills/${bill._id}/payment`, {
+      const res = await apiFetch(`${API_BASE}/api/bills/${bill._id}/payment`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({
           addAmount: val,
           paymentMode: mode,

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { API_BASE } from '../config.js';
+import { API_BASE, apiFetch, setAuthToken } from '../config.js';
 
 function Login() {
   const navigate = useNavigate();
@@ -30,10 +30,9 @@ function Login() {
     setError('');
 
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await apiFetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ username: username.trim(), password })
       });
 
@@ -41,6 +40,7 @@ function Login() {
       if (!res.ok) {
         throw new Error(data.error || 'Authentication failed. Please try again.');
       }
+      if (data.token) setAuthToken(data.token);
       sessionStorage.removeItem('invoice_form');
       sessionStorage.removeItem('invoice_items');
       navigate('/', { replace: true });
