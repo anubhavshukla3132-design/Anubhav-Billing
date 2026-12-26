@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config.js';
+import PackingInput, { uppercaseInputChange } from './PackingInput.jsx';
 
 const blankRow = () => ({
   name: '',
@@ -159,9 +160,9 @@ function PurchaseModal({ open, onClose, onSaved, toast }) {
               <tbody>
                 {items.map((r, i) => (
                   <tr key={i}>
-                    <td><input value={r.name} onChange={(e) => updateRow(i, 'name', e.target.value)} placeholder="Dolo 650mg" /></td>
-                    <td><input value={r.batchNo} onChange={(e) => updateRow(i, 'batchNo', e.target.value)} placeholder="DL-01" /></td>
-                    <td><input value={r.packing} onChange={(e) => updateRow(i, 'packing', e.target.value)} placeholder="15 T" /></td>
+                    <td><input value={r.name} onChange={(e) => uppercaseInputChange(e, (v) => updateRow(i, 'name', v))} placeholder="DOLO 650MG" /></td>
+                    <td><input value={r.batchNo} onChange={(e) => uppercaseInputChange(e, (v) => updateRow(i, 'batchNo', v))} placeholder="DL-01" /></td>
+                    <td><PackingInput compact value={r.packing} onChange={(v) => updateRow(i, 'packing', v)} placeholder="1*10" /></td>
                     <td><input value={r.exp} onChange={(e) => updateRow(i, 'exp', e.target.value)} placeholder="12/27" /></td>
                     <td><input type="number" min="1" value={r.quantity} onChange={(e) => updateRow(i, 'quantity', e.target.value)} /></td>
                     <td><input type="number" min="0" value={r.freeQty} onChange={(e) => updateRow(i, 'freeQty', e.target.value)} /></td>

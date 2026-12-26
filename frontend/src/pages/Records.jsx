@@ -7,6 +7,7 @@ import EmptyState from '../components/EmptyState.jsx';
 import ZReportModal from '../components/ZReportModal.jsx';
 import ReportPreviewModal from '../components/ReportPreviewModal.jsx';
 import ConfirmModal from '../components/ConfirmModal.jsx';
+import PackingInput, { uppercaseInputChange } from '../components/PackingInput.jsx';
 import {
   IconBarChart,
   IconFileText,
@@ -314,7 +315,7 @@ function Records() {
         patientAddress: bill.patient?.address || bill.patientSnapshot?.address || '',
         patientMobile: bill.patient?.phone || bill.patientSnapshot?.phone || '',
         doctorName: bill.doctorName || '',
-        prescription: bill.prescription || '',
+        prescription: String(bill.prescription || '').toUpperCase(),
         footerNote: bill.footerNote || '',
         paymentMode: duplicate ? 'Cash' : bill.paymentMode || 'Cash',
         paymentStatus: duplicate ? 'Paid' : bill.paymentStatus || 'Paid',
@@ -330,9 +331,9 @@ function Records() {
         .filter((item) => item.name && item.name.trim().toLowerCase() !== 'item')
         .map((item) => ({
           medicineId: item.medicineId || '',
-          productName: item.name || '',
-          packing: item.packing || '',
-          batchNo: item.batchNo || '',
+          productName: String(item.name || '').toUpperCase(),
+          packing: String(item.packing || '').toUpperCase(),
+          batchNo: String(item.batchNo || '').toUpperCase(),
           exp: item.exp || '',
           hsn: item.hsn || '',
           scheduleType: item.scheduleType || 'OTC',
@@ -2209,7 +2210,7 @@ function Records() {
               <div style={{ display: 'flex', gap: '12px' }}>
                 <label style={{ flex: 2 }}>
                   Medicine Name *
-                  <input type="text" value={editingMed.name} onChange={(e) => setEditingMed({ ...editingMed, name: e.target.value })} required />
+                  <input type="text" value={editingMed.name} onChange={(e) => uppercaseInputChange(e, (v) => setEditingMed({ ...editingMed, name: v }))} required />
                 </label>
                 <label style={{ flex: 1 }}>
                   Drug Schedule
@@ -2238,11 +2239,11 @@ function Records() {
               <div style={{ display: 'flex', gap: '12px' }}>
                 <label style={{ flex: 1 }}>
                   Packing
-                  <input type="text" value={editingMed.packing || ''} onChange={(e) => setEditingMed({ ...editingMed, packing: e.target.value })} />
+                  <PackingInput value={editingMed.packing || ''} onChange={(v) => setEditingMed({ ...editingMed, packing: v })} />
                 </label>
                 <label style={{ flex: 1 }}>
                   Batch No.
-                  <input type="text" value={editingMed.batchNo || ''} onChange={(e) => setEditingMed({ ...editingMed, batchNo: e.target.value })} />
+                  <input type="text" value={editingMed.batchNo || ''} onChange={(e) => uppercaseInputChange(e, (v) => setEditingMed({ ...editingMed, batchNo: v }))} />
                 </label>
                 <label style={{ flex: 1 }}>
                   Expiry (MM/YY)

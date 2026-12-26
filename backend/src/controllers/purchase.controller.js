@@ -58,7 +58,7 @@ const createPurchase = async (req, res) => {
     let totalAmount = 0;
 
     for (const row of rawItems) {
-      const name = String(row.name || '').trim();
+      const name = String(row.name || '').trim().toUpperCase();
       const qty = Number(row.quantity) || 0;
       const freeQty = Math.max(0, Number(row.freeQty) || 0);
       const purchasePrice = Number(row.purchasePrice);
@@ -68,8 +68,8 @@ const createPurchase = async (req, res) => {
         continue;
       }
 
-      const batchNo = String(row.batchNo || 'NA').trim() || 'NA';
-      const packing = String(row.packing || '10 T').trim() || '10 T';
+      const batchNo = (String(row.batchNo || 'NA').trim() || 'NA').toUpperCase();
+      const packing = (String(row.packing || '10 T').trim() || '10 T').toUpperCase();
       const exp = String(row.exp || '12/26').trim() || '12/26';
       const barcode = String(row.barcode || '').trim();
       const hsn = String(row.hsn || '').trim();

@@ -160,18 +160,18 @@ const searchMedicines = async (req, res) => {
 // @access  Private
 const addMedicine = async (req, res) => {
   try {
-    const name = String(req.body.name || '').trim();
+    const name = String(req.body.name || '').trim().toUpperCase();
     const price = Number(req.body.price);
     const purchasePrice = req.body.purchasePrice !== undefined && req.body.purchasePrice !== '' ? Number(req.body.purchasePrice) : 0;
     const stock = req.body.stock !== undefined && req.body.stock !== '' ? Number(req.body.stock) : 0;
-    const packing = String(req.body.packing || '10 T').trim();
-    const batchNo = String(req.body.batchNo || 'NA').trim() || 'NA';
+    const packing = String(req.body.packing || '10 T').trim().toUpperCase();
+    const batchNo = (String(req.body.batchNo || 'NA').trim() || 'NA').toUpperCase();
     const exp = String(req.body.exp || '12/26').trim();
     const barcode = String(req.body.barcode || '').trim();
     const hsn = String(req.body.hsn || '').trim();
     const gstRate = req.body.gstRate !== undefined && req.body.gstRate !== '' ? Number(req.body.gstRate) : 0;
     const scheduleType = ['OTC', 'H', 'H1', 'X'].includes(req.body.scheduleType) ? req.body.scheduleType : 'OTC';
-    const description = String(req.body.description || '').trim();
+    const description = String(req.body.description || '').trim().toUpperCase();
 
     if (!name || !Number.isFinite(price) || price < 0) {
       return res.status(400).json({ error: 'Valid medicine name and non-negative price are required.' });
@@ -374,6 +374,8 @@ const updateMedicine = async (req, res) => {
             return res.status(400).json({ error: `Invalid numeric value for ${key}.` });
           }
           updates[key] = val;
+        } else if (['name', 'packing', 'batchNo', 'description'].includes(key)) {
+          updates[key] = String(req.body[key]).trim().toUpperCase();
         } else {
           updates[key] = String(req.body[key]).trim();
         }
@@ -428,17 +430,17 @@ const importMedicines = async (req, res) => {
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const name = String(row.name || '').trim();
+      const name = String(row.name || '').trim().toUpperCase();
       const price = Number(row.price);
       if (!name || !Number.isFinite(price) || price < 0) {
         skipped.push({ row: i + 1, reason: 'Missing valid name or price' });
         continue;
       }
 
-      const batchNo = String(row.batchNo || 'NA').trim() || 'NA';
+      const batchNo = (String(row.batchNo || 'NA').trim() || 'NA').toUpperCase();
       const stock = Number.isFinite(Number(row.stock)) && Number(row.stock) >= 0 ? Number(row.stock) : 0;
       const purchasePrice = Number.isFinite(Number(row.purchasePrice)) && Number(row.purchasePrice) >= 0 ? Number(row.purchasePrice) : 0;
-      const packing = String(row.packing || '10 T').trim() || '10 T';
+      const packing = (String(row.packing || '10 T').trim() || '10 T').toUpperCase();
       const exp = String(row.exp || '12/26').trim() || '12/26';
       const barcode = String(row.barcode || '').trim();
       const hsn = String(row.hsn || '').trim();

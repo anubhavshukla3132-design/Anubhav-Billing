@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '../components/Toast.jsx';
 import { useDarkMode } from '../hooks/useDarkMode.js';
 import ConfirmModal from '../components/ConfirmModal.jsx';
+import PackingInput, { uppercaseInputChange } from '../components/PackingInput.jsx';
 import { IconArrowLeft, IconEye, IconSun, IconMoon } from '../components/Icons.jsx';
 import { API_BASE } from '../config.js';
 import {
@@ -463,10 +464,10 @@ function Dashboard() {
         const next = {
           ...item,
           medicineId: med._id || '',
-          productName: med.name,
+          productName: String(med.name || '').toUpperCase(),
           mrp: med.price ?? '',
-          packing: med.packing || '10 T',
-          batchNo: med.batchNo || 'NA',
+          packing: String(med.packing || '10 T').toUpperCase(),
+          batchNo: String(med.batchNo || 'NA').toUpperCase(),
           exp: med.exp || '12/26',
           hsn: med.hsn || '',
           scheduleType: med.scheduleType || 'OTC',
@@ -993,8 +994,8 @@ function Dashboard() {
                 <textarea
                   rows="2"
                   value={form.prescription}
-                  placeholder="e.g. Dolo 650 - 1-0-1 for 3 days"
-                  onChange={(e) => updateForm('prescription', e.target.value)}
+                  placeholder="e.g. DOLO 650 - 1-0-1 FOR 3 DAYS"
+                  onChange={(e) => uppercaseInputChange(e, (v) => updateForm('prescription', v))}
                 ></textarea>
               </label>
             </div>
@@ -1072,7 +1073,7 @@ function Dashboard() {
                             name="productName"
                             autoComplete="off"
                             value={item.productName}
-                            onChange={(e) => handleMedicineSearch(idx, e.target.value)}
+                            onChange={(e) => uppercaseInputChange(e, (v) => handleMedicineSearch(idx, v))}
                             onKeyDown={(e) => handleInputKeyDown(e, 'productName', idx)}
                             onBlur={() => setTimeout(() => setSuggestions((p) => ({ ...p, [idx]: [] })), 180)}
                           />
@@ -1114,11 +1115,12 @@ function Dashboard() {
                           )}
                         </td>
                         <td data-label="Packing">
-                          <input
+                          <PackingInput
+                            compact
                             id={`pack-${idx}`}
                             name="packing"
                             value={item.packing}
-                            onChange={(e) => updateItem(idx, 'packing', e.target.value)}
+                            onChange={(v) => updateItem(idx, 'packing', v)}
                             onKeyDown={(e) => handleInputKeyDown(e, 'packing', idx)}
                           />
                         </td>
@@ -1127,7 +1129,7 @@ function Dashboard() {
                             id={`batch-${idx}`}
                             name="batchNo"
                             value={item.batchNo}
-                            onChange={(e) => updateItem(idx, 'batchNo', e.target.value)}
+                            onChange={(e) => uppercaseInputChange(e, (v) => updateItem(idx, 'batchNo', v))}
                             onKeyDown={(e) => handleInputKeyDown(e, 'batchNo', idx)}
                           />
                         </td>

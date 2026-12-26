@@ -4020,3 +4020,74 @@ button.stock-summary-chip.warn strong {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ========== Packing Dropdown + Manual Input ========== */
+.packing-select.compact {
+  height: 32px;
+  width: 100%;
+  min-width: 82px;
+  padding: 0 6px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.packing-manual-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.packing-manual-wrap.compact {
+  min-width: 92px;
+}
+
+.packing-manual-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.packing-toggle-btn {
+  flex: 0 0 32px;
+  width: 32px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: rgba(248, 250, 252, 0.8);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  padding: 0;
+}
+
+.packing-manual-wrap.compact .packing-toggle-btn {
+  flex: 0 0 24px;
+  width: 24px;
+  border-radius: 6px;
+}
+
+.packing-toggle-btn:hover {
+  border-color: var(--primary);
+}
+
+[data-theme="dark"] .packing-toggle-btn {
+  background: rgba(15, 23, 42, 0.6);
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+@media (max-width: 760px) {
+  .billing-table-wrap table tbody td .packing-select.compact {
+    height: 36px;
+    min-width: 0;
+    width: 100%;
+    padding: 0 8px;
+    font-size: 13.5px;
+  }
+
+  .billing-table-wrap table tbody td .packing-manual-wrap.compact {
+    min-width: 0;
+  }
+}

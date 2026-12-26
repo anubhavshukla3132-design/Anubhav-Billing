@@ -63,7 +63,16 @@ async function generatePDF(req, res) {
     const signatoryName = data.signatoryName || settings.signatoryName || 'Anubhav Shukla';
 
     const rawItems = Array.isArray(data.items) ? data.items : [];
-    const validItems = rawItems.filter((i) => i && String(i.productName || i.name || '').trim() !== '');
+    const validItems = rawItems
+      .filter((i) => i && String(i.productName || i.name || '').trim() !== '')
+      .map((i) => ({
+        ...i,
+        productName: String(i.productName || i.name || '').trim().toUpperCase(),
+        ...(i.name !== undefined ? { name: String(i.name).trim().toUpperCase() } : {}),
+        packing: String(i.packing || '').trim().toUpperCase(),
+        batchNo: String(i.batchNo || '').trim().toUpperCase()
+      }));
+    const prescription = String(data.prescription || '').toUpperCase();
 
     if (validItems.length === 0) {
       return res.status(400).json({ error: 'At least one medicine item is required to generate a bill.' });
@@ -110,6 +119,8 @@ async function generatePDF(req, res) {
       upiQrCodeUrl,
       paymentMode,
       paymentStatus,
+      prescription,
+      items: validItems,
       storeLogo: settings.storeLogo || '',
       jurisdictionCity: data.jurisdictionCity || settings.jurisdictionCity || 'Lucknow',
       termsLine1: data.termsLine1 || settings.termsLine1 || '',
@@ -295,7 +306,7 @@ async function generatePDF(req, res) {
           },
           billDate: data.billDate || '',
           doctorName: data.doctorName || '',
-          prescription: data.prescription || '',
+          prescription,
           footerNote: data.footerNote || '',
           items: billItems,
           subtotal: totals.subtotal,
